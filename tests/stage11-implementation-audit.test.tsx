@@ -1,17 +1,27 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  checkAdminAuthRateLimit,
+  clearAdminAuthRateLimit,
   readOwnerEnvConfig,
+  recordAdminAuthFailure,
+  resetAllAdminAuthRateLimits,
   signOwnerSessionToken,
+  verifyOwnerCredentials,
   verifyOwnerPassword,
   verifyOwnerSessionToken,
 } from '../api/admin/_shared';
+import authHandler from '../api/admin/auth';
 import { App } from '../src/app/App';
 import {
   createExternalAppointmentLog,
   updateAppointmentForProfile,
 } from '../src/modules/appointments/appointmentService';
-import { registerAccount } from '../src/modules/auth/authService';
+import {
+  registerAccount,
+  restoreSession,
+  verifyServerAdminSession,
+} from '../src/modules/auth/authService';
 import {
   listMedicinesForProfile,
   listSoftDeletedMedicines,
@@ -335,5 +345,100 @@ describe('Phase 4 Comprehensive Implementation Audit (OCR, Undo, Notifications, 
     const token = signOwnerSessionToken('owner@medivault.in', cfg.adminSecret);
     expect(verifyOwnerSessionToken(token, cfg)?.role).toBe('admin');
     expect(verifyOwnerSessionToken(`${token}tampered`, cfg)).toBeNull();
+
+    // Malformed hash must fail closed without throwing
+    expect(verifyOwnerPassword('anything', { ...cfg, ownerPasswordHash: 'bad-salt:nothex' })).toBe(false);
+  });
+
+  it('rejects forged localStorage admin sessions, unifies 401 errors, and enforces rate limits', async () => {
+    // 1. Forged localStorage admin session cannot access AdminDashboard on reload
+    window.localStorage.setItem(
+      'medivault.session.v1',
+      JSON.stringify({
+        sessionId: 'forged-id',
+        userId: 'owner:attacker@evil.com',
+        email: 'attacker@evil.com',
+        displayName: 'Fake Admin',
+        role: 'admin',
+        issuedAt: new Date().toISOString(),
+      })
+    );
+    expect(restoreSession()).toBeNull();
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ authorized: false, error: 'UNAUTHORIZED' }), { status: 401 })
+    );
+    expect(await verifyServerAdminSession()).toBeNull();
+    expect(window.localStorage.getItem('medivault.session.v1')).toBeNull();
+
+    render(<App skipSplash />);
+    await waitFor(() => {
+      expect(screen.queryByRole('heading', { name: /Admin Dashboard/ })).not.toBeInTheDocument();
+    });
+
+    // 2. Server handler returns unified 401 for non-owner email and wrong password, and 429 after 5 failures
+    resetAllAdminAuthRateLimits();
+    const prevEmail = process.env.MEDIVAULT_OWNER_EMAIL;
+    const prevPass = process.env.MEDIVAULT_OWNER_PASSWORD;
+    const prevSecret = process.env.MEDIVAULT_ADMIN_SECRET;
+    process.env.MEDIVAULT_OWNER_EMAIL = 'owner@medivault.in';
+    process.env.MEDIVAULT_OWNER_PASSWORD = 'ultra-strong-owner-password';
+    process.env.MEDIVAULT_ADMIN_SECRET = 'hmac-signing-secret-1234';
+
+    try {
+      const invokeAuth = async (body: unknown, ip = '203.0.113.9') => {
+        let statusCode = 0;
+        let payload: unknown = null;
+        const res = {
+          setHeader: vi.fn(),
+          status(code: number) {
+            statusCode = code;
+            return res;
+          },
+          json(data: unknown) {
+            payload = data;
+          },
+        };
+        await authHandler(
+          {
+            method: 'POST',
+            headers: { 'x-forwarded-for': ip },
+            body,
+          } as never,
+          res as never
+        );
+        return { statusCode, payload };
+      };
+
+      const wrongEmail = await invokeAuth({ email: 'stranger@evil.com', password: 'wrong' });
+      const wrongPass = await invokeAuth({ email: 'owner@medivault.in', password: 'wrong' });
+      expect(wrongEmail.statusCode).toBe(401);
+      expect(wrongPass.statusCode).toBe(401);
+      expect(wrongEmail.payload).toEqual(wrongPass.payload);
+
+      // 3 more failures -> 5 total -> 6th blocked with 429
+      await invokeAuth({ email: 'owner@medivault.in', password: 'wrong' });
+      await invokeAuth({ email: 'owner@medivault.in', password: 'wrong' });
+      await invokeAuth({ email: 'owner@medivault.in', password: 'wrong' });
+      const blocked = await invokeAuth({
+        email: 'owner@medivault.in',
+        password: 'ultra-strong-owner-password',
+      });
+      expect(blocked.statusCode).toBe(429);
+
+      clearAdminAuthRateLimit('203.0.113.9');
+      expect(checkAdminAuthRateLimit('203.0.113.9').allowed).toBe(true);
+      recordAdminAuthFailure('203.0.113.10');
+      expect(verifyOwnerCredentials('owner@medivault.in', 'ultra-strong-owner-password', {
+        ownerEmail: 'owner@medivault.in',
+        ownerPasswordPlain: 'ultra-strong-owner-password',
+        adminSecret: 'hmac-signing-secret-1234',
+      })).toBe(true);
+    } finally {
+      resetAllAdminAuthRateLimits();
+      process.env.MEDIVAULT_OWNER_EMAIL = prevEmail;
+      process.env.MEDIVAULT_OWNER_PASSWORD = prevPass;
+      process.env.MEDIVAULT_ADMIN_SECRET = prevSecret;
+    }
   });
 });

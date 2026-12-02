@@ -11,6 +11,7 @@ interface NodeApiResponse extends ServerResponse {
 }
 
 export default async function handler(req: IncomingMessage, res: NodeApiResponse) {
+  res.setHeader('Cache-Control', 'no-store, private');
   if (req.method === 'DELETE') {
     res.setHeader(
       'Set-Cookie',

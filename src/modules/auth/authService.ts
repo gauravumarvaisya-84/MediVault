@@ -231,6 +231,10 @@ export async function signInAccount(input: {
   return issueSession({ ...user, role: userRole });
 }
 
+// Only holds an admin sessionId verified during this JS runtime via /api/admin/auth or /api/admin/session.
+// Prevents forging AdminDashboard access via localStorage manipulation across page reloads.
+let verifiedAdminSessionIdInMemory: string | null = null;
+
 /**
  * Issues an admin session ONLY after server-side owner allowlist verification succeeds.
  * Never accepts unverified client role upgrades.
@@ -251,9 +255,46 @@ export function establishVerifiedAdminSession(input: {
     role: 'admin',
     issuedAt: new Date().toISOString(),
   };
+  verifiedAdminSessionIdInMemory = session.sessionId;
   writeJson(STORAGE_KEYS.session, session);
   writeJson(STORAGE_KEYS.onboardingCompleted, true);
   return session;
+}
+
+export function hasStoredPendingAdminSession(): boolean {
+  const session = readJson<AuthSession | null>(STORAGE_KEYS.session, null);
+  return Boolean(session && session.role === 'admin' && session.userId?.startsWith('owner:'));
+}
+
+export async function verifyServerAdminSession(): Promise<AuthSession | null> {
+  try {
+    const res = await fetch('/api/admin/session', {
+      method: 'GET',
+      credentials: 'same-origin',
+    });
+    if (!res.ok) {
+      verifiedAdminSessionIdInMemory = null;
+      if (hasStoredPendingAdminSession()) {
+        removeKey(STORAGE_KEYS.session);
+      }
+      return null;
+    }
+    const data = (await res.json()) as {
+      authorized?: boolean;
+      email?: string;
+      role?: string;
+    };
+    if (data.authorized && data.role === 'admin' && data.email) {
+      return establishVerifiedAdminSession({ email: data.email });
+    }
+  } catch {
+    // Fail closed if server session cannot be verified
+  }
+  verifiedAdminSessionIdInMemory = null;
+  if (hasStoredPendingAdminSession()) {
+    removeKey(STORAGE_KEYS.session);
+  }
+  return null;
 }
 
 export function getUserProfileDetails(userId: string): UserProfileDetails {
@@ -299,9 +340,18 @@ export function restoreSession(): AuthSession | null {
   const session = readJson<AuthSession | null>(STORAGE_KEYS.session, null);
   if (!session) return null;
 
-  if (session.role === 'admin' && session.userId.startsWith('owner:')) {
-    ensureAdminRecord(session.userId, session.displayName);
-    return session;
+  if (session.role === 'admin' || session.userId.startsWith('owner:')) {
+    // Reject forged or unverified localStorage admin records across reloads until server cookie re-verifies
+    if (
+      session.role === 'admin' &&
+      session.userId.startsWith('owner:') &&
+      verifiedAdminSessionIdInMemory !== null &&
+      verifiedAdminSessionIdInMemory === session.sessionId
+    ) {
+      ensureAdminRecord(session.userId, session.displayName);
+      return session;
+    }
+    return null;
   }
 
   const users = readAllUsers();
@@ -317,10 +367,12 @@ export function restoreSession(): AuthSession | null {
 }
 
 export function signOutAccount(): void {
+  verifiedAdminSessionIdInMemory = null;
   removeKey(STORAGE_KEYS.session);
 }
 
 export function resetAllLocalDeviceData(): void {
+  verifiedAdminSessionIdInMemory = null;
   clearAllAccountAndHealthData();
 }
 

@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import {
   CreateFamilyProfileInput,
   createDependentProfile,
@@ -13,12 +13,14 @@ import {
   AuthSession,
   establishVerifiedAdminSession,
   hasCompletedOnboarding,
+  hasStoredPendingAdminSession,
   registerAccount,
   resetAllLocalDeviceData,
   restoreSession,
   signInAccount,
   signOutAccount,
   UserProfileDetails,
+  verifyServerAdminSession,
 } from './authService';
 
 interface AuthContextValue {
@@ -117,11 +119,34 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
+  useEffect(() => {
+    if (session || !hasStoredPendingAdminSession()) return;
+    let cancelled = false;
+    void verifyServerAdminSession().then((verifiedSession) => {
+      if (cancelled || !verifiedSession) return;
+      setSession(verifiedSession);
+      setOnboardingCompleted(true);
+      setProfileState({ profiles: [], activeProfile: null });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [session]);
+
   const signOut = useCallback(() => {
+    const wasAdmin = session?.role === 'admin';
     signOutAccount();
     setSession(null);
     setProfileState({ profiles: [], activeProfile: null });
-  }, []);
+    if (wasAdmin && typeof fetch === 'function') {
+      void fetch('/api/admin/session', {
+        method: 'DELETE',
+        credentials: 'same-origin',
+      }).catch(() => {
+        // Ignore network/offline errors on cookie clear
+      });
+    }
+  }, [session]);
 
   const resetDeviceData = useCallback(() => {
     resetAllLocalDeviceData();

@@ -36,7 +36,12 @@ function timingSafeEqualText(a: string, b: string): boolean {
 
 export function verifyOwnerPassword(password: string, config: OwnerEnvConfig): boolean {
   if (config.ownerPasswordHash && config.ownerPasswordHash.includes(':')) {
-    const [salt, expectedHex] = config.ownerPasswordHash.split(':');
+    const parts = config.ownerPasswordHash.split(':');
+    if (parts.length !== 2) return false;
+    const [salt, expectedHex] = parts;
+    if (!salt || !expectedHex || !/^[0-9a-f]{64}$/i.test(expectedHex)) {
+      return false;
+    }
     const derived = crypto
       .pbkdf2Sync(password, salt, 100_000, 32, 'sha256')
       .toString('hex');
@@ -46,6 +51,83 @@ export function verifyOwnerPassword(password: string, config: OwnerEnvConfig): b
     return timingSafeEqualText(password, config.ownerPasswordPlain);
   }
   return false;
+}
+
+const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
+const RATE_LIMIT_MAX_FAILURES = 5;
+const RATE_LIMIT_MAX_TRACKED_IPS = 1000;
+
+interface FailureTracker {
+  failures: number;
+  windowStartMs: number;
+}
+
+const authFailuresByIp = new Map<string, FailureTracker>();
+
+export function extractClientIp(
+  headers: Record<string, string | string[] | undefined>,
+  remoteAddress?: string
+): string {
+  const forwarded = headers['x-forwarded-for'];
+  const raw = Array.isArray(forwarded) ? forwarded[0] : forwarded;
+  if (raw) {
+    const first = raw.split(',')[0]?.trim();
+    if (first) return first;
+  }
+  return remoteAddress?.trim() || 'unknown';
+}
+
+export function checkAdminAuthRateLimit(
+  clientIp: string,
+  nowMs: number = Date.now()
+): { allowed: boolean; retryAfterSeconds: number } {
+  const tracker = authFailuresByIp.get(clientIp);
+  if (!tracker) {
+    return { allowed: true, retryAfterSeconds: 0 };
+  }
+  const elapsed = nowMs - tracker.windowStartMs;
+  if (elapsed >= RATE_LIMIT_WINDOW_MS) {
+    authFailuresByIp.delete(clientIp);
+    return { allowed: true, retryAfterSeconds: 0 };
+  }
+  if (tracker.failures >= RATE_LIMIT_MAX_FAILURES) {
+    const retryAfterSeconds = Math.max(1, Math.ceil((RATE_LIMIT_WINDOW_MS - elapsed) / 1000));
+    return { allowed: false, retryAfterSeconds };
+  }
+  return { allowed: true, retryAfterSeconds: 0 };
+}
+
+export function recordAdminAuthFailure(clientIp: string, nowMs: number = Date.now()): void {
+  const existing = authFailuresByIp.get(clientIp);
+  if (!existing || nowMs - existing.windowStartMs >= RATE_LIMIT_WINDOW_MS) {
+    if (authFailuresByIp.size >= RATE_LIMIT_MAX_TRACKED_IPS) {
+      const oldestKey = authFailuresByIp.keys().next().value;
+      if (oldestKey) authFailuresByIp.delete(oldestKey);
+    }
+    authFailuresByIp.set(clientIp, { failures: 1, windowStartMs: nowMs });
+    return;
+  }
+  existing.failures += 1;
+}
+
+export function clearAdminAuthRateLimit(clientIp: string): void {
+  authFailuresByIp.delete(clientIp);
+}
+
+export function resetAllAdminAuthRateLimits(): void {
+  authFailuresByIp.clear();
+}
+
+export function verifyOwnerCredentials(
+  email: string,
+  password: string,
+  config: OwnerEnvConfig
+): boolean {
+  const normalizedEmail = email.trim().toLowerCase();
+  // Always run password verification path before returning to avoid email enumeration timing side-channels
+  const passwordValid = password ? verifyOwnerPassword(password, config) : false;
+  const emailMatches = Boolean(normalizedEmail) && timingSafeEqualText(normalizedEmail, config.ownerEmail);
+  return emailMatches && passwordValid;
 }
 
 export function signOwnerSessionToken(
