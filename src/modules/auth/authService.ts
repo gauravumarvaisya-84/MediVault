@@ -1,0 +1,329 @@
+import {
+  generateId,
+  generateSalt,
+  hashPassword,
+  verifyPassword,
+} from '../../core/security/passwordCrypto';
+import {
+  clearAllAccountAndHealthData,
+  readJson,
+  removeKey,
+  STORAGE_KEYS,
+  writeJson,
+} from '../../core/storage/localStore';
+import { ensureAdminRecord } from '../admin/adminService';
+import { ensureDoctorProfile } from '../doctor/doctorService';
+import { ensurePrimaryProfile } from '../family/familyService';
+
+export type AccountRole = 'user' | 'doctor' | 'admin';
+export const PUBLIC_SIGNUP_ROLES: readonly ('user' | 'doctor')[] = ['user', 'doctor'];
+
+export interface UserProfileDetails {
+  mobile?: string;
+  photoDataUrl?: string;
+  dob?: string;
+  gender?: 'female' | 'male' | 'other' | 'prefer_not_to_say' | '';
+  bloodGroup?: string;
+  city?: string;
+  state?: string;
+  country?: string;
+  emergencyContactName?: string;
+  emergencyContactPhone?: string;
+  updatedAt?: string;
+}
+
+export interface StoredUserRecord {
+  id: string;
+  email: string;
+  displayName: string;
+  mobile?: string;
+  role: AccountRole;
+  profileDetails?: UserProfileDetails;
+  disabled?: boolean;
+  passwordHash: string;
+  salt: string;
+  createdAt: string;
+}
+
+export interface AuthSession {
+  sessionId: string;
+  userId: string;
+  email: string;
+  displayName: string;
+  role: AccountRole;
+  issuedAt: string;
+}
+
+export type AuthErrorCode =
+  | 'NAME_REQUIRED'
+  | 'EMAIL_INVALID'
+  | 'MOBILE_INVALID'
+  | 'PASSWORD_TOO_SHORT'
+  | 'EMAIL_ALREADY_EXISTS'
+  | 'INVALID_CREDENTIALS'
+  | 'ROLE_MISMATCH'
+  | 'ADMIN_SIGNUP_FORBIDDEN'
+  | 'ACCOUNT_DISABLED';
+
+export class AuthError extends Error {
+  readonly code: AuthErrorCode;
+
+  constructor(code: AuthErrorCode) {
+    super(code);
+    this.code = code;
+  }
+}
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const MOBILE_PATTERN = /^\+?[0-9\s-]{7,18}$/;
+
+function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
+export function listAllUsersSanitized(): Array<
+  Pick<StoredUserRecord, 'id' | 'email' | 'displayName' | 'mobile' | 'role' | 'disabled' | 'createdAt'>
+> {
+  return readAllUsers().map((u) => ({
+    id: u.id,
+    email: u.email,
+    displayName: u.displayName,
+    mobile: u.mobile,
+    role: u.role,
+    disabled: u.disabled,
+    createdAt: u.createdAt,
+  }));
+}
+
+export function setUserDisabledState(userId: string, disabled: boolean): void {
+  const users = readAllUsers();
+  const idx = users.findIndex((u) => u.id === userId);
+  if (idx < 0) return;
+  users[idx] = { ...users[idx], disabled };
+  writeJson(STORAGE_KEYS.users, users);
+}
+
+function readAllUsers(): StoredUserRecord[] {
+  return readJson<StoredUserRecord[]>(STORAGE_KEYS.users, []);
+}
+
+function ensureRoleWorkspace(user: StoredUserRecord): void {
+  if (user.role === 'doctor') {
+    ensureDoctorProfile(user.id, user.displayName, user.email, user.mobile);
+  } else if (user.role === 'admin') {
+    ensureAdminRecord(user.id, user.displayName);
+  } else {
+    ensurePrimaryProfile(user.id, user.displayName);
+  }
+}
+
+function issueSession(user: StoredUserRecord): AuthSession {
+  const session: AuthSession = {
+    sessionId: generateId(),
+    userId: user.id,
+    email: user.email,
+    displayName: user.displayName,
+    role: user.role ?? 'user',
+    issuedAt: new Date().toISOString(),
+  };
+  writeJson(STORAGE_KEYS.session, session);
+  writeJson(STORAGE_KEYS.onboardingCompleted, true);
+  return session;
+}
+
+export async function registerAccount(input: {
+  displayName: string;
+  email: string;
+  mobile?: string;
+  password: string;
+  role?: AccountRole;
+  profileDetails?: UserProfileDetails;
+}): Promise<AuthSession> {
+  const displayName = input.displayName.trim();
+  const email = normalizeEmail(input.email);
+  const mobile = input.mobile?.trim() || undefined;
+  const password = input.password;
+  const role: AccountRole = input.role ?? 'user';
+
+  // Section 4 & 11: Public Admin signup is strictly forbidden.
+  if (role === 'admin') {
+    throw new AuthError('ADMIN_SIGNUP_FORBIDDEN');
+  }
+  if (!displayName) {
+    throw new AuthError('NAME_REQUIRED');
+  }
+  if (!EMAIL_PATTERN.test(email)) {
+    throw new AuthError('EMAIL_INVALID');
+  }
+  if (mobile && !MOBILE_PATTERN.test(mobile)) {
+    throw new AuthError('MOBILE_INVALID');
+  }
+  if (password.length < 6) {
+    throw new AuthError('PASSWORD_TOO_SHORT');
+  }
+
+  const users = readAllUsers();
+  if (users.some((u) => u.email === email)) {
+    throw new AuthError('EMAIL_ALREADY_EXISTS');
+  }
+
+  const salt = generateSalt();
+  const passwordHash = await hashPassword(password, salt);
+
+  const newUser: StoredUserRecord = {
+    id: generateId(),
+    email,
+    displayName,
+    mobile,
+    role,
+    profileDetails: {
+      ...input.profileDetails,
+      mobile,
+      updatedAt: new Date().toISOString(),
+    },
+    createdAt: new Date().toISOString(),
+  passwordHash,
+    salt,
+  };
+
+  users.push(newUser);
+  writeJson(STORAGE_KEYS.users, users);
+
+  ensureRoleWorkspace(newUser);
+  return issueSession(newUser);
+}
+
+export async function signInAccount(input: {
+  email: string;
+  password: string;
+  expectedRole?: AccountRole;
+}): Promise<AuthSession> {
+  const email = normalizeEmail(input.email);
+  const password = input.password;
+
+  if (!EMAIL_PATTERN.test(email)) {
+    throw new AuthError('EMAIL_INVALID');
+  }
+  if (!password) {
+    throw new AuthError('INVALID_CREDENTIALS');
+  }
+
+  const users = readAllUsers();
+  const user = users.find((u) => u.email === email);
+  if (!user) {
+    throw new AuthError('INVALID_CREDENTIALS');
+  }
+  if (user.disabled) {
+    throw new AuthError('ACCOUNT_DISABLED');
+  }
+
+  const matches = await verifyPassword(password, user.salt, user.passwordHash);
+  if (!matches) {
+    throw new AuthError('INVALID_CREDENTIALS');
+  }
+
+  const userRole: AccountRole = user.role ?? 'user';
+  if (input.expectedRole && userRole !== input.expectedRole) {
+    throw new AuthError('ROLE_MISMATCH');
+  }
+
+  ensureRoleWorkspace({ ...user, role: userRole });
+  return issueSession({ ...user, role: userRole });
+}
+
+/**
+ * Issues an admin session ONLY after server-side owner allowlist verification succeeds.
+ * Never accepts unverified client role upgrades.
+ */
+export function establishVerifiedAdminSession(input: {
+  email: string;
+  displayName?: string;
+}): AuthSession {
+  const email = normalizeEmail(input.email);
+  const displayName = input.displayName?.trim() || 'MediVault Owner';
+  const userId = `owner:${email}`;
+  ensureAdminRecord(userId, displayName);
+  const session: AuthSession = {
+    sessionId: generateId(),
+    userId,
+    email,
+    displayName,
+    role: 'admin',
+    issuedAt: new Date().toISOString(),
+  };
+  writeJson(STORAGE_KEYS.session, session);
+  writeJson(STORAGE_KEYS.onboardingCompleted, true);
+  return session;
+}
+
+export function getUserProfileDetails(userId: string): UserProfileDetails {
+  const user = readAllUsers().find((u) => u.id === userId);
+  if (!user) return {};
+  return {
+    mobile: user.mobile,
+    ...user.profileDetails,
+  };
+}
+
+export function updateUserProfileDetails(
+  userId: string,
+  updates: UserProfileDetails & { displayName?: string }
+): UserProfileDetails {
+  const users = readAllUsers();
+  const idx = users.findIndex((u) => u.id === userId);
+  if (idx < 0) return {};
+
+  const mobile = updates.mobile?.trim() || undefined;
+  if (mobile && !MOBILE_PATTERN.test(mobile)) {
+    throw new AuthError('MOBILE_INVALID');
+  }
+
+  const nextDetails: UserProfileDetails = {
+    ...users[idx].profileDetails,
+    ...updates,
+    mobile,
+    updatedAt: new Date().toISOString(),
+  };
+  const nextName = updates.displayName?.trim() || users[idx].displayName;
+  users[idx] = {
+    ...users[idx],
+    displayName: nextName,
+    mobile,
+    profileDetails: nextDetails,
+  };
+  writeJson(STORAGE_KEYS.users, users);
+  return nextDetails;
+}
+
+export function restoreSession(): AuthSession | null {
+  const session = readJson<AuthSession | null>(STORAGE_KEYS.session, null);
+  if (!session) return null;
+
+  if (session.role === 'admin' && session.userId.startsWith('owner:')) {
+    ensureAdminRecord(session.userId, session.displayName);
+    return session;
+  }
+
+  const users = readAllUsers();
+  const owner = users.find((u) => u.id === session.userId);
+  if (!owner || owner.disabled) {
+    removeKey(STORAGE_KEYS.session);
+    return null;
+  }
+
+  const role: AccountRole = owner.role ?? session.role ?? 'user';
+  ensureRoleWorkspace({ ...owner, role });
+  return { ...session, role };
+}
+
+export function signOutAccount(): void {
+  removeKey(STORAGE_KEYS.session);
+}
+
+export function resetAllLocalDeviceData(): void {
+  clearAllAccountAndHealthData();
+}
+
+export function hasCompletedOnboarding(): boolean {
+  return readJson<boolean>(STORAGE_KEYS.onboardingCompleted, false);
+}

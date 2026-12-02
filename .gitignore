@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+
+# Build & test outputs
+dist/
+coverage/
+.vite/
+*.tsbuildinfo
+
+# Local architecture notes (kept private per owner request)
+docs/ai-context/APP_ARCHITECTURE.md
+
+# Environment & secrets (never commit real .env files)
+.env
+.env.local
+.env.*.local
+
+# Capacitor native build artifacts (added in later mobile packaging)
+android/
+ios/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.log
