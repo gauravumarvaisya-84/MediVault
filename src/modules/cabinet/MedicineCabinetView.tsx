@@ -33,7 +33,11 @@ import {
   saveDailyMedicationSchedule,
 } from '../reminders/reminderService';
 import { PhotoUploadError, readImageAsDataUrl } from './imageCaptureHelper';
-import { runMedicineImageOcr } from './ocrScanner';
+import {
+  GroundedFieldCheck,
+  GroundedFieldKey,
+  runMedicineImageOcr,
+} from './ocrScanner';
 import {
   listMedicinesForProfile,
   listSoftDeletedMedicines,
@@ -143,8 +147,12 @@ export function MedicineCabinetView({
   const [ocrPreprocessed, setOcrPreprocessed] = useState(false);
   const [ocrFrequency, setOcrFrequency] = useState('');
   const [ocrPartialExpiry, setOcrPartialExpiry] = useState<string | null>(null);
+  const [ocrGrounding, setOcrGrounding] = useState<
+    Partial<Record<GroundedFieldKey, GroundedFieldCheck>> | null
+  >(null);
+  const [ocrWarnings, setOcrWarnings] = useState<string[]>([]);
 
-  // Daily Morning / Afternoon / Night intake reminder fields
+  // Daily Morning / Afternoon / Night / Custom intake reminder fields
   const [dailySlots, setDailySlots] = useState<DailyIntakeSlot[]>([]);
   const [dailyDosage, setDailyDosage] = useState('');
   const [slotTimes, setSlotTimes] = useState<Record<DailyIntakeSlot, string>>({
@@ -231,6 +239,8 @@ export function MedicineCabinetView({
     setOcrPreprocessed(false);
     setOcrFrequency('');
     setOcrPartialExpiry(null);
+    setOcrGrounding(null);
+    setOcrWarnings([]);
     setDailySlots([]);
     setDailyDosage('');
     setSlotTimes({ ...DEFAULT_SLOT_TIMES });
@@ -268,6 +278,8 @@ export function MedicineCabinetView({
     setOcrPreprocessed(false);
     setOcrFrequency('');
     setOcrPartialExpiry(null);
+    setOcrGrounding(null);
+    setOcrWarnings([]);
     const matchedSchedule = dailySchedules.find(
       (s) => s.medicineId === med.id || s.medicineName.toLowerCase() === med.name.toLowerCase()
     );
@@ -306,6 +318,8 @@ export function MedicineCabinetView({
     setOcrLowConfidence(false);
     setOcrPreprocessed(false);
     setOcrPartialExpiry(null);
+    setOcrGrounding(null);
+    setOcrWarnings([]);
 
     try {
       const dataUrl = await readImageAsDataUrl(file);
@@ -317,15 +331,28 @@ export function MedicineCabinetView({
         setOcrLowConfidence(Boolean(extracted.lowConfidence));
         setOcrPreprocessed(Boolean(extracted.preprocessed));
         setOcrPartialExpiry(extracted.partialExpiryHint ?? null);
+        setOcrGrounding(extracted.grounding ?? null);
+        setOcrWarnings(extracted.warnings ?? []);
         if (extracted.rawText) {
           setOcrRawText(extracted.rawText);
           if (extracted.name) setName((prev) => prev || extracted.name!);
           if (extracted.brandName) setBrandName((prev) => prev || extracted.brandName!);
           if (extracted.strength) setStrength((prev) => prev || extracted.strength!);
           if (extracted.dosage) setDailyDosage((prev) => prev || extracted.dosage!);
+          if (extracted.quantity) {
+            setQuantity((prev) => (prev === '1' ? extracted.quantity! : prev));
+          }
           if (extracted.frequency) {
             setOcrFrequency(extracted.frequency);
-            setNotes((prev) => prev || `Frequency: ${extracted.frequency}`);
+          }
+          const extraNoteParts: string[] = [];
+          if (extracted.directions) extraNoteParts.push(`${t('cabinet.ocrDirectionsLabel')}: ${extracted.directions}`);
+          if (extracted.frequency) extraNoteParts.push(`Frequency: ${extracted.frequency}`);
+          if (extracted.rxNumber) extraNoteParts.push(`Rx#: ${extracted.rxNumber}`);
+          if (extracted.pharmacy) extraNoteParts.push(`Pharmacy: ${extracted.pharmacy}`);
+          if (extracted.prescriber) extraNoteParts.push(`Prescriber: ${extracted.prescriber}`);
+          if (extraNoteParts.length > 0) {
+            setNotes((prev) => prev || extraNoteParts.join(' • '));
           }
           if (extracted.suggestedSlots && extracted.suggestedSlots.length > 0) {
             setDailySlots(extracted.suggestedSlots);
@@ -345,7 +372,8 @@ export function MedicineCabinetView({
             extracted.form ||
             extracted.manufacturingDate ||
             extracted.batchNumber ||
-            extracted.manufacturer
+            extracted.manufacturer ||
+            extraNoteParts.length > 0
           ) {
             setShowMoreDetails(true);
           }
@@ -662,7 +690,40 @@ export function MedicineCabinetView({
                       {t('cabinet.ocrPartialExpiryHint', { date: ocrPartialExpiry })}
                     </span>
                   )}
+                  {ocrGrounding &&
+                    (
+                      [
+                        ['name', t('cabinet.fieldName')],
+                        ['strength', t('cabinet.fieldStrength')],
+                        ['dosage', t('cabinet.dailyDosageLabel')],
+                        ['directions', t('cabinet.ocrDirectionsLabel')],
+                        ['quantity', t('cabinet.fieldQuantity')],
+                        ['expiryDate', t('cabinet.fieldExpiry')],
+                        ['batchNumber', t('cabinet.fieldBatch')],
+                      ] as const
+                    ).map(([fieldKey, label]) => {
+                      const check = ocrGrounding[fieldKey];
+                      if (!check) return null;
+                      return (
+                        <span
+                          key={fieldKey}
+                          className={`mv-badge ${
+                            check.status === 'review' ? 'mv-badge-warning' : ''
+                          }`}
+                        >
+                          {check.status === 'verified'
+                            ? t('cabinet.ocrVerifiedChip', { field: label })
+                            : t('cabinet.ocrReviewChip', { field: label })}
+                        </span>
+                      );
+                    })}
                 </div>
+                {ocrWarnings.length > 0 && (
+                  <div style={{ fontSize: '0.84rem' }}>
+                    <strong>{t('cabinet.ocrWarningsTitle')}: </strong>
+                    {ocrWarnings.join(' • ')}
+                  </div>
+                )}
               </div>
             )}
 

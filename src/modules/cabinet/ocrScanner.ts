@@ -1,12 +1,43 @@
 import type { DailyIntakeSlot } from '../reminders/reminderService';
 import { isValidIsoDate, MedicineFormType } from './medicineService';
 
+export interface OcrLine {
+  id: number;
+  text: string;
+  score: number;
+}
+
+export interface GroundedFieldCheck {
+  value: string;
+  status: 'verified' | 'review';
+  support: number;
+  lines: number[];
+}
+
+export type GroundedFieldKey =
+  | 'name'
+  | 'strength'
+  | 'dosage'
+  | 'directions'
+  | 'quantity'
+  | 'expiryDate'
+  | 'form'
+  | 'batchNumber'
+  | 'manufacturer';
+
 export interface OcrExtractedMedicineFields {
   rawText: string;
   name?: string;
   brandName?: string;
   strength?: string;
   dosage?: string;
+  directions?: string;
+  quantity?: string;
+  refills?: string;
+  rxNumber?: string;
+  pharmacy?: string;
+  prescriber?: string;
+  warnings?: string[];
   frequency?: string;
   suggestedSlots?: DailyIntakeSlot[];
   form?: MedicineFormType;
@@ -18,9 +49,80 @@ export interface OcrExtractedMedicineFields {
   confidence?: number | null;
   lowConfidence?: boolean;
   preprocessed?: boolean;
+  ocrLines?: OcrLine[];
+  grounding?: Partial<Record<GroundedFieldKey, GroundedFieldCheck>>;
 }
 
 export const OCR_CONFIDENCE_THRESHOLD = 70;
+const GROUND_VERIFY_THRESHOLD = 0.6;
+const GROUND_STOPWORDS = new Set(['a', 'an', 'the', 'of', 'by', 'to', 'and', 'per', 'with']);
+const NUMBER_WORDS: Record<string, string> = {
+  one: '1',
+  two: '2',
+  three: '3',
+  four: '4',
+  five: '5',
+  six: '6',
+  seven: '7',
+  eight: '8',
+  nine: '9',
+  ten: '10',
+};
+
+function normalizeForGrounding(text: string): string {
+  return text.toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+/**
+ * Adapted from Mearnab01/drug-label-extractor: checks every extracted field against
+ * the cited OCR line(s) so supported values are marked 'verified' and unsupported ones 'review'.
+ */
+export function groundExtractedValue(
+  value: string,
+  lineIds: number[],
+  lines: OcrLine[]
+): GroundedFieldCheck {
+  const byId = new Map(lines.map((l) => [l.id, l]));
+  const cited = lineIds
+    .map((id) => byId.get(id))
+    .filter((entry): entry is OcrLine => Boolean(entry));
+
+  if (!value.trim() || cited.length === 0) {
+    return {
+      value: value.trim(),
+      status: 'review',
+      support: 0,
+      lines: [],
+    };
+  }
+
+  const haystack = normalizeForGrounding(cited.map((l) => l.text).join(' '));
+  const tokens = (value.toLowerCase().match(/[a-z0-9]+/g) ?? []).filter(
+    (tok) => !GROUND_STOPWORDS.has(tok)
+  );
+  if (tokens.length === 0) {
+    return {
+      value: value.trim(),
+      status: 'review',
+      support: 0,
+      lines: cited.map((l) => l.id),
+    };
+  }
+
+  let hits = 0;
+  for (const tok of tokens) {
+    if (haystack.includes(tok) || (NUMBER_WORDS[tok] && haystack.includes(NUMBER_WORDS[tok]))) {
+      hits += 1;
+    }
+  }
+  const support = Math.round((hits / tokens.length) * 100) / 100;
+  return {
+    value: value.trim(),
+    status: support >= GROUND_VERIFY_THRESHOLD ? 'verified' : 'review',
+    support,
+    lines: cited.map((l) => l.id),
+  };
+}
 
 const MONTH_MAP: Record<string, string> = {
   jan: '01',
@@ -478,7 +580,7 @@ function pickBestMedicineName(lines: string[]): string | undefined {
     if (
       nextRaw &&
       scoreCandidateNameLine(nextRaw) >= 12 &&
-      !/^(?:tablets?|capsules?|syrup|drops?|ointment|injection|inhaler|brand|exp|mfg|batch)\b/i.test(
+      !/^(?:tablets?|capsules?|syrup|drops?|ointment|injection|inhaler|brand|exp|mfg|batch|take|qty|quantity|refills?|rx|discard|warning|caution|prescriber|doctor)\b|\b(?:pharmacy|clinic|hospital)\b/i.test(
         nextRaw
       )
     ) {
@@ -489,9 +591,63 @@ function pickBestMedicineName(lines: string[]): string | undefined {
   return first.slice(0, 64);
 }
 
+function findMatchingLineIds(lines: OcrLine[], needle: string | RegExp): number[] {
+  const matched: number[] = [];
+  for (const line of lines) {
+    if (typeof needle === 'string') {
+      if (normalizeForGrounding(line.text).includes(normalizeForGrounding(needle))) {
+        matched.push(line.id);
+      }
+    } else if (needle.test(line.text)) {
+      matched.push(line.id);
+    }
+  }
+  return matched;
+}
+
+function extractPrescriptionDirections(lines: OcrLine[]): {
+  value?: string;
+  lineIds: number[];
+} {
+  for (let i = 0; i < lines.length; i += 1) {
+    const text = lines[i].text;
+    if (/^\s*(?:take|use|apply|inhale|instill|sig\s*:)/i.test(text)) {
+      const ids = [lines[i].id];
+      const parts = [text.replace(/^sig\s*[:.\s-]*/i, '').trim()];
+      if (
+        i + 1 < lines.length &&
+        lines[i + 1].text.length < 40 &&
+        !/^(?:qty|quantity|refill|date|rx|exp|mfg|batch|discard|pharmacy)/i.test(
+          lines[i + 1].text
+        )
+      ) {
+        ids.push(lines[i + 1].id);
+        parts.push(lines[i + 1].text.trim());
+      }
+      return { value: parts.join(' ').trim(), lineIds: ids };
+    }
+  }
+  return { lineIds: [] };
+}
+
+function extractWarningsFromLines(lines: OcrLine[]): string[] {
+  const found: string[] = [];
+  for (const line of lines) {
+    if (
+      /\b(?:warning|caution|may cause|take with food|do not crush|shake well|external use|keep out of reach)\b/i.test(
+        line.text
+      )
+    ) {
+      found.push(line.text.trim());
+    }
+  }
+  return Array.from(new Set(found)).slice(0, 4);
+}
+
 /**
- * Parses legible medicine label text via pattern matching for Name, Dosage,
- * Frequency, Strength, Batch, Manufacturer, and Expiry Date without fabricating dates.
+ * Parses legible medicine & prescription label text using rule-based extraction
+ * adapted from Mearnab01/drug-label-extractor + MediVault's blister/INR parsers,
+ * attaching per-field OCR line grounding ('verified' vs 'review') without fabricating dates.
  */
 export function parseMedicineOcrText(
   rawText: string,
@@ -504,45 +660,86 @@ export function parseMedicineOcrText(
     return { rawText: '', confidence, lowConfidence: true, preprocessed };
   }
 
-  const lines = normalized
+  const lineScore = confidence !== null ? Math.round((confidence / 100) * 1000) / 1000 : 0.75;
+  const rawLines = normalized
     .split('\n')
     .map((line) => line.trim())
     .filter((line) => line.length >= 2);
+  const ocrLines: OcrLine[] = rawLines.map((text, id) => ({
+    id,
+    text,
+    score: lineScore,
+  }));
 
-  // Extract strength (e.g., 500 mg, 650mg, 5 ml)
-  const strengthMatch = /\b(\d+(?:\.\d+)?\s*(?:mg|mcg|g|ml|l|iu|%))\b/i.exec(normalized);
-  const strength = strengthMatch ? strengthMatch[1].replace(/\s+/g, ' ').trim() : undefined;
+  // Extract strength (prefers explicit clinical units, including merged "50MCGTABLETS", before falling back to %)
+  const strengthMatch =
+    /\b(\d+(?:\.\d+)?\s*(?:mcg|mg|ml|iu|units?))(?:\b|(?=[A-Za-z]))/i.exec(normalized) ??
+    /\b(\d+(?:\.\d+)?\s*(?:g|l|%))\b/i.exec(normalized);
+  const strength = strengthMatch
+    ? strengthMatch[1].replace(/\s+/g, ' ').trim()
+    : undefined;
 
-  // Extract dosage instruction (e.g., "1 tablet", "5 ml", or strength fallback)
+  // Prescription directions / sig (multi-line support adapted from drug-label-extractor)
+  const dirResult = extractPrescriptionDirections(ocrLines);
+  const directions = dirResult.value;
+
+  // Extract explicit quantity (e.g., "Qty: 90", "Quantity: 30")
+  const qtyMatch = /\b(?:qty|quantity)\s*[:.#-]?\s*(\d+)\b/i.exec(normalized);
+  const quantity = qtyMatch ? qtyMatch[1].trim() : undefined;
+
+  // Extract refills, Rx#, pharmacy & prescriber (adapted from drug-label-extractor RULES)
+  const refillsMatch =
+    /(no refills|may refill\s*\d+x?[^\n.]*|refills?\s*(?:remaining|left)?\s*[:.]?\s*\d+)/i.exec(
+      normalized
+    );
+  const refills = refillsMatch ? refillsMatch[1].trim() : undefined;
+
+  const rxMatch = /\brx\s*#?\s*[:.-]?\s*([A-Z0-9-]{4,18})/i.exec(normalized);
+  const rxNumber = rxMatch ? rxMatch[1].trim() : undefined;
+
+  const pharmacyMatch = /([A-Za-z0-9&' .-]{2,35}\s*\/?\s*pharmacy)\b/i.exec(normalized);
+  const pharmacy = pharmacyMatch ? pharmacyMatch[1].trim() : undefined;
+
+  const prescriberMatch =
+    /(?:prescriber|prescribed\s*by|doctor|dr\.?)\s*[:.\s-]*([A-Za-z][A-Za-z .]{2,40})/i.exec(
+      normalized
+    );
+  const prescriber = prescriberMatch ? prescriberMatch[1].trim() : undefined;
+
+  // Extract dosage instruction (e.g., "1 tablet", "5 ml", directions snippet, or strength fallback)
   const doseMatch =
     /(?:dose|dosage|take)\s*[:.\s-]*(\d+(?:\.\d+)?\s*(?:tablets?|tabs?|capsules?|caps?|ml|drops?|puffs?|mg|mcg))/i.exec(
       normalized
     );
   const dosage = doseMatch
     ? doseMatch[1].replace(/\s+/g, ' ').trim()
-    : strength;
+    : directions && directions.length <= 42
+      ? directions
+      : strength;
 
-  const { frequency, suggestedSlots } = parseFrequencyAndSlots(normalized);
+  const { frequency, suggestedSlots } = parseFrequencyAndSlots(
+    directions ? `${normalized}\n${directions}` : normalized
+  );
 
   const form = detectMedicineForm(normalized);
 
-  // Extract strict expiry date when labeled and complete (DD/MM/YYYY, YYYY-MM-DD, DD MMM YYYY)
+  // Extract strict expiry / discard-after date when labeled and complete
   const expLabelMatch =
-    /(?:exp(?:iry)?\.?\s*(?:date)?|use\s*before)\s*[:.\s-]*(\d{4}[/-]\d{1,2}[/-]\d{1,2}|\d{1,2}[/-]\d{1,2}[/-](?:19|20)\d{2}|\d{1,2}\s+[A-Za-z]{3,9}\s+(?:19|20)\d{2})/i.exec(
+    /(?:exp(?:iry)?\.?\s*(?:date)?|use\s*before|discard\s*after)\s*[:.\s-]*(\d{4}[/-]\d{1,2}[/-]\d{1,2}|\d{1,2}[/-]\d{1,2}[/-](?:19|20)\d{2}|\d{1,2}\s+[A-Za-z]{3,9}\s+(?:19|20)\d{2})/i.exec(
       normalized
     );
   const expiryDate = expLabelMatch ? parseStrictVisibleDate(expLabelMatch[1]) : undefined;
 
-  // Extract manufacturing date when labeled and complete
+  // Extract manufacturing / date-filled when labeled and complete
   const mfgLabelMatch =
-    /(?:mfg\.?\s*(?:date)?|mfd\.?)\s*[:.\s-]*(\d{4}[/-]\d{1,2}[/-]\d{1,2}|\d{1,2}[/-]\d{1,2}[/-](?:19|20)\d{2}|\d{1,2}\s+[A-Za-z]{3,9}\s+(?:19|20)\d{2})/i.exec(
+    /(?:mfg\.?\s*(?:date)?|mfd\.?|date\s*filled)\s*[:.\s-]*(\d{4}[/-]\d{1,2}[/-]\d{1,2}|\d{1,2}[/-]\d{1,2}[/-](?:19|20)\d{2}|\d{1,2}\s+[A-Za-z]{3,9}\s+(?:19|20)\d{2})/i.exec(
       normalized
     );
   const manufacturingDate = mfgLabelMatch
     ? parseStrictVisibleDate(mfgLabelMatch[1])
     : undefined;
 
-  // Extract Batch / Lot number (supports "Batch: ...", "Batch No: ...", "B.No: ...", "Lot No: ...")
+  // Extract Batch / Lot number
   const batchMatch =
     /(?:batch(?:\s*no\.?)?|b\.?\s*no\.?|lot(?:\s*no\.?)?)\s*[:.\s#-]*([A-Z0-9][A-Z0-9-]{2,19})/i.exec(
       normalized
@@ -560,10 +757,51 @@ export function parseMedicineOcrText(
   const brandMatch = /brand\s*[:.\s-]*([^\n]{2,45})/i.exec(normalized);
   const brandName = brandMatch ? brandMatch[1].trim() : undefined;
 
-  // Pick the cleanest pharmaceutical medicine name line cleanly
-  const bestName = pickBestMedicineName(lines);
+  // Pick cleanest pharmaceutical medicine name line
+  const bestName = pickBestMedicineName(rawLines);
   const mmYyyyMatch = /\b((?:0[1-9]|1[0-2])[/-](?:202[5-9]|203\d))\b/.exec(normalized);
   const partialExpiryHint = !expiryDate && mmYyyyMatch ? mmYyyyMatch[1] : undefined;
+  const warnings = extractWarningsFromLines(ocrLines);
+
+  // Per-field grounded verification (adapted from Mearnab01/drug-label-extractor)
+  const grounding: Partial<Record<GroundedFieldKey, GroundedFieldCheck>> = {};
+  if (bestName) {
+    grounding.name = groundExtractedValue(bestName, findMatchingLineIds(ocrLines, bestName.split(' ')[0]), ocrLines);
+  }
+  if (strength) {
+    grounding.strength = groundExtractedValue(
+      strength,
+      findMatchingLineIds(ocrLines, /\d+(?:\.\d+)?\s*(?:mcg|mg|ml|g|l|iu|units?|%)/i),
+      ocrLines
+    );
+  }
+  if (dosage) {
+    grounding.dosage = groundExtractedValue(dosage, findMatchingLineIds(ocrLines, dosage), ocrLines);
+  }
+  if (directions) {
+    grounding.directions = groundExtractedValue(directions, dirResult.lineIds, ocrLines);
+  }
+  if (quantity) {
+    grounding.quantity = groundExtractedValue(
+      quantity,
+      findMatchingLineIds(ocrLines, /\b(?:qty|quantity)\b/i),
+      ocrLines
+    );
+  }
+  if (expiryDate) {
+    grounding.expiryDate = groundExtractedValue(
+      expiryDate,
+      findMatchingLineIds(ocrLines, /(?:exp|use\s*before|discard\s*after)/i),
+      ocrLines
+    );
+  }
+  if (batchNumber) {
+    grounding.batchNumber = groundExtractedValue(
+      batchNumber,
+      findMatchingLineIds(ocrLines, batchNumber),
+      ocrLines
+    );
+  }
 
   return {
     rawText: normalized,
@@ -571,6 +809,13 @@ export function parseMedicineOcrText(
     brandName,
     strength,
     dosage,
+    directions,
+    quantity,
+    refills,
+    rxNumber,
+    pharmacy,
+    prescriber,
+    warnings: warnings.length > 0 ? warnings : undefined,
     frequency,
     suggestedSlots,
     form,
@@ -582,6 +827,8 @@ export function parseMedicineOcrText(
     confidence,
     lowConfidence,
     preprocessed,
+    ocrLines,
+    grounding,
   };
 }
 

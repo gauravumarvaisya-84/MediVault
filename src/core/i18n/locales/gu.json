@@ -602,5 +602,9 @@
   "doctor.calendarSlotStatusLabel": "સ્લોટ ઉપલબ્ધતા",
   "doctor.slotAvailable": "બુકિંગ માટે ખુલ્લું",
   "doctor.slotBlocked": "અવરોધિત / અનુપલબ્ધ",
-  "doctor.calendarSlotsEmpty": "આ તારીખ માટે હજી સુધી કોઈ કસ્ટમ સ્લોટ સાચવેલ નથી. ડિફોલ્ટ ક્લિનિક સમય લાગુ પડે છે."
+  "doctor.calendarSlotsEmpty": "આ તારીખ માટે હજી સુધી કોઈ કસ્ટમ સ્લોટ સાચવેલ નથી. ડિફોલ્ટ ક્લિનિક સમય લાગુ પડે છે.",
+  "cabinet.ocrVerifiedChip": "{{field}}: ચકાસેલ",
+  "cabinet.ocrReviewChip": "{{field}}: તપાસો",
+  "cabinet.ocrDirectionsLabel": "સૂચનાઓ",
+  "cabinet.ocrWarningsTitle": "લેબલ ચેતવણીઓ"
 }

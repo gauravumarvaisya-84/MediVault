@@ -24,6 +24,7 @@ import {
 } from '../src/modules/doctor/doctorService';
 import {
   applyOcrImageFilters,
+  groundExtractedValue,
   parseMedicineOcrText,
 } from '../src/modules/cabinet/ocrScanner';
 import { parseChatMessageForScheduleProposals } from '../src/modules/chat/chatScheduleParser';
@@ -485,5 +486,56 @@ describe('Stage 12 MediVault Architecture & Security Directives', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Open profile and settings' }));
     expect(screen.getByRole('dialog', { name: 'Account Profile & Settings' })).toBeInTheDocument();
+  });
+
+  it('grounds extracted drug label fields against OCR lines and extracts prescription directions safely (adapted from drug-label-extractor)', () => {
+    const sampleLines = [
+      { id: 0, text: 'City Pharmacy', score: 0.99 },
+      { id: 1, text: '50MCGTABLETS', score: 0.99 },
+      { id: 2, text: 'TAKEONETABLETBYI', score: 0.97 },
+      { id: 3, text: 'EVERYDAY', score: 0.99 },
+      { id: 4, text: 'QTY:90', score: 0.97 },
+    ];
+
+    const repairedCheck = groundExtractedValue(
+      'Take one tablet by mouth every day',
+      [2, 3],
+      sampleLines
+    );
+    expect(repairedCheck.status).toBe('verified');
+
+    const hallucinatedCheck = groundExtractedValue('Levothyroxine', [1], sampleLines);
+    expect(hallucinatedCheck.status).toBe('review');
+    expect(hallucinatedCheck.support).toBe(0);
+
+    expect(groundExtractedValue('90', [], sampleLines).status).toBe('review');
+    expect(groundExtractedValue('90', [99], sampleLines).status).toBe('review');
+
+    const rxText = [
+      'Amoxicillin 500mg Capsules',
+      'City Care Pharmacy',
+      'Take 1 capsule twice daily',
+      'Qty: 30',
+      'Refills: 1',
+      'Rx# 449821',
+      'Discard after: 2027-08-15',
+      'Warning: May cause drowsiness',
+    ].join('\n');
+
+    const parsedRx = parseMedicineOcrText(rxText, 86, true);
+    expect(parsedRx.name).toContain('Amoxicillin');
+    expect(parsedRx.strength).toBe('500mg');
+    expect(parsedRx.form).toBe('capsule');
+    expect(parsedRx.directions).toBe('Take 1 capsule twice daily');
+    expect(parsedRx.quantity).toBe('30');
+    expect(parsedRx.refills).toBe('Refills: 1');
+    expect(parsedRx.rxNumber).toBe('449821');
+    expect(parsedRx.pharmacy).toBe('City Care Pharmacy');
+    expect(parsedRx.expiryDate).toBe('2027-08-15');
+    expect(parsedRx.warnings).toEqual(['Warning: May cause drowsiness']);
+    expect(parsedRx.suggestedSlots).toEqual(['morning', 'night']);
+    expect(parsedRx.grounding?.name?.status).toBe('verified');
+    expect(parsedRx.grounding?.quantity?.status).toBe('verified');
+    expect(parsedRx.grounding?.expiryDate?.status).toBe('verified');
   });
 });

@@ -602,5 +602,9 @@
   "doctor.calendarSlotStatusLabel": "Slot availability",
   "doctor.slotAvailable": "Open for booking",
   "doctor.slotBlocked": "Blocked / Unavailable",
-  "doctor.calendarSlotsEmpty": "No custom manual slots saved for this date yet. Default clinic hours apply."
+  "doctor.calendarSlotsEmpty": "No custom manual slots saved for this date yet. Default clinic hours apply.",
+  "cabinet.ocrVerifiedChip": "{{field}}: Verified",
+  "cabinet.ocrReviewChip": "{{field}}: Review",
+  "cabinet.ocrDirectionsLabel": "Directions",
+  "cabinet.ocrWarningsTitle": "Label warnings"
 }
