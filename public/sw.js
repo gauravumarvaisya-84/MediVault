@@ -9,6 +9,67 @@ const APP_SHELL_URLS = [
   '/assets/icon-maskable-512.png',
 ];
 
+let scheduledAlarms = [];
+let alarmsSilent = false;
+const firedAlarmKeys = new Set();
+
+function evaluateOfflineServiceWorkerAlarms() {
+  if (!Array.isArray(scheduledAlarms) || scheduledAlarms.length === 0) return;
+  const now = new Date();
+  const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+    now.getDate()
+  ).padStart(2, '0')}`;
+  const currentHHMM = `${String(now.getHours()).padStart(2, '0')}:${String(
+    now.getMinutes()
+  ).padStart(2, '0')}`;
+
+  for (const alarm of scheduledAlarms) {
+    if (!alarm || !alarm.medicineName || !alarm.time) continue;
+    const fireKey = `${alarm.id}:${todayIso}`;
+    if (alarm.time === currentHHMM && !firedAlarmKeys.has(fireKey)) {
+      firedAlarmKeys.add(fireKey);
+      if (self.registration && typeof self.registration.showNotification === 'function') {
+        const dosagePart = alarm.dosage ? ` — Dosage: ${alarm.dosage}` : '';
+        self.registration
+          .showNotification(`MediVault Medicine Reminder: ${alarm.medicineName}`, {
+            body: `Daily ${alarm.slot} dose (${alarm.time})${dosagePart}`,
+            tag: `medivault-sw-${fireKey}`,
+            icon: '/assets/icon-192.png',
+            silent: Boolean(alarmsSilent),
+            requireInteraction: !alarmsSilent,
+          })
+          .catch(() => {});
+      }
+    }
+  }
+}
+
+self.addEventListener('message', (event) => {
+  const payload = event.data;
+  if (payload && payload.type === 'MEDIVAULT_SYNC_DAILY_ALARMS') {
+    scheduledAlarms = Array.isArray(payload.alarms) ? payload.alarms : [];
+    alarmsSilent = Boolean(payload.silent);
+    evaluateOfflineServiceWorkerAlarms();
+  }
+});
+
+setInterval(evaluateOfflineServiceWorkerAlarms, 60_000);
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+      if (clients.length > 0 && 'focus' in clients[0]) {
+        return clients[0].focus();
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow('/');
+      }
+      return undefined;
+    })
+  );
+});
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
@@ -65,6 +126,7 @@ self.addEventListener('fetch', (event) => {
         // Cache only same-origin static UI bundle assets (never private data responses)
         const isStaticAsset =
           url.pathname.startsWith('/assets/') ||
+          url.pathname.startsWith('/ocr/') ||
           url.pathname === '/manifest.webmanifest';
         if (isStaticAsset && response && response.status === 200 && response.type === 'basic') {
           const copy = response.clone();

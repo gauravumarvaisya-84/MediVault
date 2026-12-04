@@ -275,7 +275,7 @@ describe('Stage 7 Healthcare Discovery (Doctors, Clinics & Pharmacies)', () => {
     ).toBeInTheDocument();
 
     // Submit correction report on first listing
-    fireEvent.click(screen.getAllByRole('button', { name: 'Report wrong info' })[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: 'REPORT' })[0]);
     fireEvent.click(screen.getByRole('button', { name: 'Submit Correction' }));
     expect(screen.getByText('Correction reported')).toBeInTheDocument();
 

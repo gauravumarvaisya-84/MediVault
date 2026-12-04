@@ -2,7 +2,11 @@ import { generateId } from '../../core/security/passwordCrypto';
 import { readJson, STORAGE_KEYS, writeJson } from '../../core/storage/localStore';
 import { deleteAllAppointmentsForProfile } from '../appointments/appointmentService';
 import { deleteAllMedicinesForProfile } from '../cabinet/medicineService';
-import { deleteAllRemindersForProfile } from '../reminders/reminderService';
+import { deleteAllChatMessagesForProfile } from '../chat/chatService';
+import {
+  deleteAllDailyMedicationSchedulesForProfile,
+  deleteAllRemindersForProfile,
+} from '../reminders/reminderService';
 import { deleteAllReportsForProfile } from '../reports/reportService';
 
 export type FamilyRelationship = 'self' | 'parent' | 'spouse' | 'child' | 'sibling' | 'other';
@@ -127,6 +131,8 @@ export function deleteDependentProfile(ownerUserId: string, profileId: string): 
   writeAllProfiles(next);
   deleteAllMedicinesForProfile(ownerUserId, profileId);
   deleteAllRemindersForProfile(ownerUserId, profileId);
+  deleteAllDailyMedicationSchedulesForProfile(ownerUserId, profileId);
+  deleteAllChatMessagesForProfile(ownerUserId, profileId);
   deleteAllAppointmentsForProfile(ownerUserId, profileId);
   void deleteAllReportsForProfile(ownerUserId, profileId);
 

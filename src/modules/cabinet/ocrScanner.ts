@@ -1,3 +1,4 @@
+import type { DailyIntakeSlot } from '../reminders/reminderService';
 import { isValidIsoDate, MedicineFormType } from './medicineService';
 
 export interface OcrExtractedMedicineFields {
@@ -5,12 +6,21 @@ export interface OcrExtractedMedicineFields {
   name?: string;
   brandName?: string;
   strength?: string;
+  dosage?: string;
+  frequency?: string;
+  suggestedSlots?: DailyIntakeSlot[];
   form?: MedicineFormType;
   expiryDate?: string;
+  partialExpiryHint?: string;
   manufacturingDate?: string;
   batchNumber?: string;
   manufacturer?: string;
+  confidence?: number | null;
+  lowConfidence?: boolean;
+  preprocessed?: boolean;
 }
+
+export const OCR_CONFIDENCE_THRESHOLD = 70;
 
 const MONTH_MAP: Record<string, string> = {
   jan: '01',
@@ -82,13 +92,416 @@ function detectMedicineForm(text: string): MedicineFormType | undefined {
 }
 
 /**
- * Conservatively parses legible package fields from on-device OCR text.
- * Never invents missing fields or clinical/dosage instructions.
+ * Computes an automatic Otsu global threshold on grayscale byte values [0..255].
  */
-export function parseMedicineOcrText(rawText: string): OcrExtractedMedicineFields {
+function computeOtsuThreshold(gray: Uint8ClampedArray): number {
+  const hist = new Int32Array(256);
+  for (let i = 0; i < gray.length; i += 1) {
+    hist[gray[i]] += 1;
+  }
+  const total = gray.length;
+  let sumAll = 0;
+  for (let t = 0; t < 256; t += 1) {
+    sumAll += t * hist[t];
+  }
+  let sumBg = 0;
+  let weightBg = 0;
+  let maxBetween = -1;
+  let bestThresh = 128;
+
+  for (let t = 0; t < 256; t += 1) {
+    weightBg += hist[t];
+    if (weightBg === 0) continue;
+    const weightFg = total - weightBg;
+    if (weightFg === 0) break;
+
+    sumBg += t * hist[t];
+    const meanBg = sumBg / weightBg;
+    const meanFg = (sumAll - sumBg) / weightFg;
+    const between = weightBg * weightFg * (meanBg - meanFg) * (meanBg - meanFg);
+    if (between > maxBetween) {
+      maxBetween = between;
+      bestThresh = t;
+    }
+  }
+  return bestThresh;
+}
+
+/**
+ * Applies client-side preprocessing filters (alpha flattening, grayscale conversion,
+ * polarity normalization, contrast stretch, and Otsu + guarded adaptive thresholding)
+ * so both crisp labels and faint/foil-stamped text stay legible without hollowing strokes.
+ */
+export function applyOcrImageFilters(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number
+): Uint8ClampedArray {
+  const pixelCount = width * height;
+  if (pixelCount <= 0 || rgba.length < pixelCount * 4) {
+    return rgba;
+  }
+
+  const gray = new Float32Array(pixelCount);
+  let minVal = 255;
+  let maxVal = 0;
+  let sumLum = 0;
+
+  // Step 1: Composite transparency onto white + luminance grayscale conversion
+  for (let i = 0; i < pixelCount; i += 1) {
+    const idx = i * 4;
+    const alpha = rgba[idx + 3] / 255;
+    const r = rgba[idx] * alpha + 255 * (1 - alpha);
+    const g = rgba[idx + 1] * alpha + 255 * (1 - alpha);
+    const b = rgba[idx + 2] * alpha + 255 * (1 - alpha);
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    gray[i] = lum;
+    sumLum += lum;
+    if (lum < minVal) minVal = lum;
+    if (lum > maxVal) maxVal = lum;
+  }
+
+  // Only invert polarity when the outer border ring itself is dark AND interior text is much brighter
+  // (white-on-dark packaging), never when dark text fills a zoomed-in light-bordered crop.
+  let borderSum = 0;
+  let borderCount = 0;
+  for (let x = 0; x < width; x += 1) {
+    borderSum += gray[x] + gray[(height - 1) * width + x];
+    borderCount += 2;
+  }
+  for (let y = 1; y < height - 1; y += 1) {
+    borderSum += gray[y * width] + gray[y * width + (width - 1)];
+    borderCount += 2;
+  }
+  const borderMean = borderCount > 0 ? borderSum / borderCount : 255;
+  const invertPolarity = borderMean < 90 && maxVal - borderMean > 60;
+  if (invertPolarity) {
+    minVal = 255;
+    maxVal = 0;
+    for (let i = 0; i < pixelCount; i += 1) {
+      const inv = 255 - gray[i];
+      gray[i] = inv;
+      if (inv < minVal) minVal = inv;
+      if (inv > maxVal) maxVal = inv;
+    }
+  }
+
+  // Step 2: Contrast Enhancement (linear contrast stretch with 1.25 gain)
+  const range = Math.max(12, maxVal - minVal);
+  const stretched = new Uint8ClampedArray(pixelCount);
+  for (let i = 0; i < pixelCount; i += 1) {
+    const norm = ((gray[i] - minVal) / range) * 255;
+    stretched[i] = Math.max(0, Math.min(255, Math.round((norm - 128) * 1.25 + 128)));
+  }
+
+  // Uniform blank frames remain pure white
+  if (maxVal - minVal < 8) {
+    const blank = new Uint8ClampedArray(rgba.length);
+    for (let i = 0; i < pixelCount; i += 1) {
+      const idx = i * 4;
+      blank[idx] = 255;
+      blank[idx + 1] = 255;
+      blank[idx + 2] = 255;
+      blank[idx + 3] = 255;
+    }
+    return blank;
+  }
+
+  // Step 3: Global Otsu + Guarded Local Adaptive Thresholding (prevents hollow strokes on bold letters)
+  const otsuThresh = computeOtsuThreshold(stretched);
+  const integral = new Int32Array((width + 1) * (height + 1));
+  const rowStride = width + 1;
+  for (let y = 0; y < height; y += 1) {
+    let rowSum = 0;
+    for (let x = 0; x < width; x += 1) {
+      rowSum += stretched[y * width + x];
+      integral[(y + 1) * rowStride + (x + 1)] =
+        integral[y * rowStride + (x + 1)] + rowSum;
+    }
+  }
+
+  const halfWindow = 9;
+  const output = new Uint8ClampedArray(rgba.length);
+  for (let y = 0; y < height; y += 1) {
+    const y0 = Math.max(0, y - halfWindow);
+    const y1 = Math.min(height - 1, y + halfWindow);
+    for (let x = 0; x < width; x += 1) {
+      const x0 = Math.max(0, x - halfWindow);
+      const x1 = Math.min(width - 1, x + halfWindow);
+      const area = (x1 - x0 + 1) * (y1 - y0 + 1);
+      const sum =
+        integral[(y1 + 1) * rowStride + (x1 + 1)] -
+        integral[y0 * rowStride + (x1 + 1)] -
+        integral[(y1 + 1) * rowStride + x0] +
+        integral[y0 * rowStride + x0];
+      const localMean = sum / area;
+      const px = stretched[y * width + x];
+      const isForeground =
+        px <= otsuThresh || (localMean - px >= 12 && px < 190);
+      const val = isForeground ? 0 : 255;
+      const idx = (y * width + x) * 4;
+      output[idx] = val;
+      output[idx + 1] = val;
+      output[idx + 2] = val;
+      output[idx + 3] = 255;
+    }
+  }
+  return output;
+}
+
+export function applySmoothGrayscaleContrast(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number
+): Uint8ClampedArray {
+  const pixelCount = width * height;
+  if (pixelCount <= 0 || rgba.length < pixelCount * 4) return rgba;
+  const output = new Uint8ClampedArray(rgba.length);
+  const gray = new Float32Array(pixelCount);
+  let minVal = 255;
+  let maxVal = 0;
+
+  for (let i = 0; i < pixelCount; i += 1) {
+    const idx = i * 4;
+    const alpha = rgba[idx + 3] / 255;
+    const r = rgba[idx] * alpha + 255 * (1 - alpha);
+    const g = rgba[idx + 1] * alpha + 255 * (1 - alpha);
+    const b = rgba[idx + 2] * alpha + 255 * (1 - alpha);
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    gray[i] = lum;
+    if (lum < minVal) minVal = lum;
+    if (lum > maxVal) maxVal = lum;
+  }
+
+  const range = Math.max(20, maxVal - minVal);
+  for (let i = 0; i < pixelCount; i += 1) {
+    const norm = ((gray[i] - minVal) / range) * 255;
+    const val = Math.max(0, Math.min(255, Math.round((norm - 128) * 1.35 + 132)));
+    const idx = i * 4;
+    output[idx] = val;
+    output[idx + 1] = val;
+    output[idx + 2] = val;
+    output[idx + 3] = 255;
+  }
+  return output;
+}
+
+function renderRotatedOcrPass(
+  img: HTMLImageElement,
+  angleDeg: 0 | 90 | 180 | 270,
+  mode: 'smooth' | 'binary'
+): string {
+  const isRotated = angleDeg === 90 || angleDeg === 270;
+  const srcW = isRotated ? img.naturalHeight : img.naturalWidth;
+  const srcH = isRotated ? img.naturalWidth : img.naturalHeight;
+  const scale = Math.max(srcW, srcH) < 900 ? Math.min(2.2, 1200 / Math.max(srcW, srcH)) : 1;
+  const maxDim = 1520;
+  const rawW = Math.round(srcW * scale);
+  const rawH = Math.round(srcH * scale);
+  const clampFactor = Math.max(rawW, rawH) > maxDim ? maxDim / Math.max(rawW, rawH) : 1;
+  const drawW = Math.max(1, Math.round(img.naturalWidth * scale * clampFactor));
+  const drawH = Math.max(1, Math.round(img.naturalHeight * scale * clampFactor));
+  const targetW = isRotated ? drawH : drawW;
+  const targetH = isRotated ? drawW : drawH;
+  const padding = 24;
+
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return '';
+
+  canvas.width = targetW + padding * 2;
+  canvas.height = targetH + padding * 2;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  ctx.save();
+  ctx.translate(canvas.width / 2, canvas.height / 2);
+  ctx.rotate((angleDeg * Math.PI) / 180);
+  ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
+  ctx.restore();
+
+  const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const filtered =
+    mode === 'binary'
+      ? applyOcrImageFilters(imageData.data, canvas.width, canvas.height)
+      : applySmoothGrayscaleContrast(imageData.data, canvas.width, canvas.height);
+  imageData.data.set(filtered);
+  ctx.putImageData(imageData, 0, 0);
+  return canvas.toDataURL('image/png');
+}
+
+export async function preprocessImageForOcr(
+  imageSource: string | File
+): Promise<{
+  processedSource: string | File;
+  preprocessed: boolean;
+  rotatedPasses?: Array<{ angle: 0 | 90 | 180 | 270; dataUrl: string }>;
+}> {
+  if (typeof document === 'undefined' || typeof Image === 'undefined') {
+    return { processedSource: imageSource, preprocessed: false };
+  }
+  try {
+    const srcUrl =
+      typeof imageSource === 'string' ? imageSource : URL.createObjectURL(imageSource);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Image load failed'));
+        el.src = srcUrl;
+      });
+
+      const probeCanvas = document.createElement('canvas');
+      if (!probeCanvas.getContext('2d') || !img.naturalWidth || !img.naturalHeight) {
+        return { processedSource: imageSource, preprocessed: false };
+      }
+
+      // Default upright pass uses smooth grayscale-contrast (preserves textured silver blister text);
+      // include rotated passes (90, 270, 180) and binary pass for faint stamps when upright certainty is low.
+      const smooth0 = renderRotatedOcrPass(img, 0, 'smooth');
+      const binary0 = renderRotatedOcrPass(img, 0, 'binary');
+      const smooth90 = renderRotatedOcrPass(img, 90, 'smooth');
+      const smooth270 = renderRotatedOcrPass(img, 270, 'smooth');
+      const smooth180 = renderRotatedOcrPass(img, 180, 'smooth');
+
+      return {
+        processedSource: smooth0 || binary0 || imageSource,
+        preprocessed: Boolean(smooth0),
+        rotatedPasses: [
+          ...(binary0 ? [{ angle: 0 as const, dataUrl: binary0 }] : []),
+          ...(smooth90 ? [{ angle: 90 as const, dataUrl: smooth90 }] : []),
+          ...(smooth270 ? [{ angle: 270 as const, dataUrl: smooth270 }] : []),
+          ...(smooth180 ? [{ angle: 180 as const, dataUrl: smooth180 }] : []),
+        ],
+      };
+    } finally {
+      if (typeof imageSource !== 'string') {
+        URL.revokeObjectURL(srcUrl);
+      }
+    }
+  } catch {
+    return { processedSource: imageSource, preprocessed: false };
+  }
+}
+
+function parseFrequencyAndSlots(text: string): {
+  frequency?: string;
+  suggestedSlots?: DailyIntakeSlot[];
+} {
+  const slots = new Set<DailyIntakeSlot>();
+  if (/\b(?:morning|breakfast)\b/i.test(text)) slots.add('morning');
+  if (/\b(?:afternoon|lunch)\b/i.test(text)) slots.add('afternoon');
+  if (/\b(?:night|bedtime|dinner|evening)\b/i.test(text)) slots.add('night');
+
+  if (/\b(?:thrice\s+daily|three\s+times\s+(?:a\s+)?day)\b/i.test(text) || /\b(?:TDS|TID)\b/.test(text)) {
+    return {
+      frequency: 'Thrice daily (Morning, Afternoon, Night)',
+      suggestedSlots: ['morning', 'afternoon', 'night'],
+    };
+  }
+  if (/\b(?:twice\s+daily|two\s+times\s+(?:a\s+)?day)\b/i.test(text) || /\b(?:BD|BID)\b/.test(text)) {
+    return {
+      frequency: 'Twice daily (Morning & Night)',
+      suggestedSlots: slots.size > 0 ? Array.from(slots) : ['morning', 'night'],
+    };
+  }
+  if (/\b(?:once\s+daily|once\s+(?:a\s+)?day)\b/i.test(text) || /\b(?:OD|QD)\b/.test(text)) {
+    return {
+      frequency: 'Once daily',
+      suggestedSlots: slots.size > 0 ? Array.from(slots) : ['morning'],
+    };
+  }
+  if (slots.size > 0) {
+    const arr = Array.from(slots);
+    return { frequency: arr.join(', '), suggestedSlots: arr };
+  }
+  return {};
+}
+
+function cleanCandidateLine(line: string): string {
+  return line
+    .replace(/^Rx\s+/i, '')
+    .replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9)%]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function scoreCandidateNameLine(rawLine: string): number {
+  const line = cleanCandidateLine(rawLine);
+  if (!line || line.length < 4) return -100;
+  if (/^(?:exp|mfg|mfd|batch|lot|b\.?\s*no|mrp|rs\.?|rs\b|brand|manufactured|marketed|dose|dosage|keep\s+out|store\s+in|warning|schedule|caution|each\s+film)/i.test(line)) {
+    return -80;
+  }
+  const longAlphaWords = line.match(/[A-Za-z]{4,}/g) ?? [];
+  const totalLetters = (line.match(/[A-Za-z]/g) ?? []).length;
+  const nonAlnum = (line.match(/[^A-Za-z0-9\s.-]/g) ?? []).length;
+  if (longAlphaWords.length === 0 || totalLetters < 4) return -50;
+
+  let score = totalLetters * 2 + longAlphaWords.length * 10 - nonAlnum * 6;
+  if (/\b\d+(?:\.\d+)?\s*(?:mg|mcg|g|ml|iu)\b/i.test(line)) score += 12;
+  if (/\b(?:hcl|hydrochloride|sodium|sulfate|citrate|calcium)\b/i.test(line)) score += 16;
+  // Form-only descriptor lines ("Tablets IP 5 mg") usually follow the real drug name line
+  if (/^(?:tablets?|capsules?|syrup|drops?|ointment|injection|inhaler|film[- ]?coated)\b/i.test(line)) {
+    score -= 24;
+  }
+  // Penalize noisy single-letter gibberish tokens like "K SEE o _"
+  const singleCharWords = (line.match(/\b[A-Za-z]\b/g) ?? []).length;
+  score -= singleCharWords * 12;
+  return score;
+}
+
+function pickBestMedicineName(lines: string[]): string | undefined {
+  // Prefer the first genuinely clean drug line (skips rotated/foil OCR noise above it)
+  let chosenIdx = lines.findIndex(
+    (line) =>
+      scoreCandidateNameLine(line) >= 12 &&
+      !/^(?:tablets?|capsules?|syrup|drops?|ointment|injection|inhaler)\b/i.test(
+        cleanCandidateLine(line)
+      )
+  );
+  if (chosenIdx < 0) {
+    let bestScore = 0;
+    for (let i = 0; i < lines.length; i += 1) {
+      const s = scoreCandidateNameLine(lines[i]);
+      if (s > bestScore) {
+        bestScore = s;
+        chosenIdx = i;
+      }
+    }
+  }
+  if (chosenIdx < 0) return undefined;
+
+  const first = cleanCandidateLine(lines[chosenIdx]);
+  // Combine next line cleanly when drug salt wraps onto the following line (e.g. Levocetirizine + Dihydrochloride)
+  if (chosenIdx + 1 < lines.length && first.length <= 28) {
+    const nextRaw = cleanCandidateLine(lines[chosenIdx + 1]);
+    if (
+      nextRaw &&
+      scoreCandidateNameLine(nextRaw) >= 12 &&
+      !/^(?:tablets?|capsules?|syrup|drops?|ointment|injection|inhaler|brand|exp|mfg|batch)\b/i.test(
+        nextRaw
+      )
+    ) {
+      const combined = `${first} ${nextRaw}`.trim();
+      if (combined.length <= 64) return combined;
+    }
+  }
+  return first.slice(0, 64);
+}
+
+/**
+ * Parses legible medicine label text via pattern matching for Name, Dosage,
+ * Frequency, Strength, Batch, Manufacturer, and Expiry Date without fabricating dates.
+ */
+export function parseMedicineOcrText(
+  rawText: string,
+  confidence: number | null = null,
+  preprocessed = false
+): OcrExtractedMedicineFields {
   const normalized = rawText.replace(/\r/g, '').trim();
+  const lowConfidence = confidence === null || confidence < OCR_CONFIDENCE_THRESHOLD;
   if (!normalized) {
-    return { rawText: '' };
+    return { rawText: '', confidence, lowConfidence: true, preprocessed };
   }
 
   const lines = normalized
@@ -99,6 +512,17 @@ export function parseMedicineOcrText(rawText: string): OcrExtractedMedicineField
   // Extract strength (e.g., 500 mg, 650mg, 5 ml)
   const strengthMatch = /\b(\d+(?:\.\d+)?\s*(?:mg|mcg|g|ml|l|iu|%))\b/i.exec(normalized);
   const strength = strengthMatch ? strengthMatch[1].replace(/\s+/g, ' ').trim() : undefined;
+
+  // Extract dosage instruction (e.g., "1 tablet", "5 ml", or strength fallback)
+  const doseMatch =
+    /(?:dose|dosage|take)\s*[:.\s-]*(\d+(?:\.\d+)?\s*(?:tablets?|tabs?|capsules?|caps?|ml|drops?|puffs?|mg|mcg))/i.exec(
+      normalized
+    );
+  const dosage = doseMatch
+    ? doseMatch[1].replace(/\s+/g, ' ').trim()
+    : strength;
+
+  const { frequency, suggestedSlots } = parseFrequencyAndSlots(normalized);
 
   const form = detectMedicineForm(normalized);
 
@@ -136,40 +560,124 @@ export function parseMedicineOcrText(rawText: string): OcrExtractedMedicineField
   const brandMatch = /brand\s*[:.\s-]*([^\n]{2,45})/i.exec(normalized);
   const brandName = brandMatch ? brandMatch[1].trim() : undefined;
 
-  // Pick a clean medicine name line (ignore metadata prefix lines like Batch/EXP/MFG)
-  const candidateNameLine = lines.find(
-    (line) =>
-      !/^(?:exp|mfg|mfd|batch|lot|b\.?\s*no|mrp|rs\.?|rs\b|manufactured|marketed)/i.test(
-        line
-      ) && /[A-Za-z]{3,}/.test(line)
-  );
+  // Pick the cleanest pharmaceutical medicine name line cleanly
+  const bestName = pickBestMedicineName(lines);
+  const mmYyyyMatch = /\b((?:0[1-9]|1[0-2])[/-](?:202[5-9]|203\d))\b/.exec(normalized);
+  const partialExpiryHint = !expiryDate && mmYyyyMatch ? mmYyyyMatch[1] : undefined;
 
   return {
     rawText: normalized,
-    name: candidateNameLine ? candidateNameLine.slice(0, 64) : undefined,
+    name: bestName,
     brandName,
     strength,
+    dosage,
+    frequency,
+    suggestedSlots,
     form,
     expiryDate,
+    partialExpiryHint,
     manufacturingDate,
     batchNumber,
     manufacturer,
+    confidence,
+    lowConfidence,
+    preprocessed,
   };
 }
 
+function scoreRecognizedPass(text: string, confidence: number): number {
+  const alphaWords = (text.match(/\b[A-Za-z]{4,}\b/g) ?? []).length;
+  const pharmaBonus =
+    (text.match(/\b(?:mg|mcg|ml|tablet|tablets|capsule|capsules|syrup|exp|mfg|ip|hcl|hydrochloride)\b/gi) ?? [])
+      .length * 18;
+  return alphaWords * 12 + pharmaBonus + confidence * 0.5;
+}
+
 /**
- * Runs zero-cost, on-device OCR using lazy-loaded open-source Tesseract.js (WebAssembly).
- * Images stay in the user's browser; throws cleanly so caller preserves image and offers manual entry.
+ * Step-by-step on-device OCR workflow:
+ * 1. Preprocess (smooth grayscale-contrast + thresholded & rotated passes for vertical blister strips)
+ * 2. Extract text & parse fields
+ * 3. Evaluate confidence & return editable review result (never auto-saves)
  */
 export async function runMedicineImageOcr(
   imageSource: string | File
 ): Promise<OcrExtractedMedicineFields> {
+  const { processedSource, preprocessed, rotatedPasses = [] } =
+    await preprocessImageForOcr(imageSource);
   const { createWorker } = await import('tesseract.js');
-  const worker = await createWorker('eng');
+  const hasOrigin =
+    typeof window !== 'undefined' &&
+    typeof window.location?.origin === 'string' &&
+    window.location.origin.startsWith('http');
+  const worker = await createWorker(
+    'eng',
+    1,
+    hasOrigin
+      ? {
+          workerBlobURL: false,
+          workerPath: `${window.location.origin}/ocr/worker.min.js`,
+          corePath: `${window.location.origin}/ocr`,
+          langPath: `${window.location.origin}/ocr/lang`,
+        }
+      : undefined
+  );
   try {
-    const result = await worker.recognize(imageSource);
-    const text = result?.data?.text ?? '';
-    return parseMedicineOcrText(text);
+    const firstResult = await worker.recognize(processedSource);
+    let bestText = firstResult?.data?.text ?? '';
+    let bestConf =
+      typeof firstResult?.data?.confidence === 'number' &&
+      Number.isFinite(firstResult.data.confidence)
+        ? Math.max(0, Math.min(100, Math.round(firstResult.data.confidence)))
+        : 0;
+    let bestScore = scoreRecognizedPass(bestText, bestConf);
+
+    const uprightWordCount = (bestText.match(/\b[A-Za-z]{4,}\b/g) ?? []).length;
+    const secondaryTexts: string[] = [];
+
+    // Evaluate rotated/thresholded passes ONLY if upright confidence or readable text is weak
+    if ((bestConf < 72 || uprightWordCount < 2) && rotatedPasses.length > 0) {
+      for (const pass of rotatedPasses) {
+        const res = await worker.recognize(pass.dataUrl);
+        const txt = res?.data?.text ?? '';
+        const conf =
+          typeof res?.data?.confidence === 'number' && Number.isFinite(res.data.confidence)
+            ? Math.max(0, Math.min(100, Math.round(res.data.confidence)))
+            : 0;
+        if (txt.trim()) secondaryTexts.push(txt);
+        const passScore = scoreRecognizedPass(txt, conf);
+        if (passScore > bestScore) {
+          bestScore = passScore;
+          bestText = txt;
+          bestConf = conf;
+        }
+      }
+    }
+
+    if (!bestText.trim() && preprocessed && processedSource !== imageSource) {
+      const fallback = await worker.recognize(imageSource);
+      bestText = fallback?.data?.text ?? '';
+      bestConf =
+        typeof fallback?.data?.confidence === 'number' &&
+        Number.isFinite(fallback.data.confidence)
+          ? Math.max(0, Math.min(100, Math.round(fallback.data.confidence)))
+          : 0;
+    }
+
+    const parsed = parseMedicineOcrText(bestText, bestConf, preprocessed);
+    // Recover stamped expiry/MM-YYYY hint if it sat upside-down in another pass (common on Indian foil strips)
+    if (!parsed.expiryDate && !parsed.partialExpiryHint && secondaryTexts.length > 0) {
+      for (const extraTxt of secondaryTexts) {
+        const extraParsed = parseMedicineOcrText(extraTxt, bestConf, preprocessed);
+        if (extraParsed.expiryDate) {
+          parsed.expiryDate = extraParsed.expiryDate;
+          break;
+        }
+        if (!parsed.partialExpiryHint && extraParsed.partialExpiryHint) {
+          parsed.partialExpiryHint = extraParsed.partialExpiryHint;
+        }
+      }
+    }
+    return parsed;
   } finally {
     await worker.terminate();
   }

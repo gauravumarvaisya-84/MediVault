@@ -185,10 +185,10 @@ export function SettingsView() {
                   }
                 >
                   <option value="">—</option>
-                  <option value="female">Female</option>
-                  <option value="male">Male</option>
-                  <option value="other">Other</option>
-                  <option value="prefer_not_to_say">Prefer not to say</option>
+                  <option value="female">{t('auth.genderFemale')}</option>
+                  <option value="male">{t('auth.genderMale')}</option>
+                  <option value="other">{t('auth.genderOther')}</option>
+                  <option value="prefer_not_to_say">{t('auth.genderPreferNotToSay')}</option>
                 </select>
               </div>
               <div className="mv-field">

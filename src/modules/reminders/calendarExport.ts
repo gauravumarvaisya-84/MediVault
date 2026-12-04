@@ -1,5 +1,10 @@
 import type { AppointmentRecord } from '../appointments/appointmentService';
-import { addDaysIso, ReminderRecord } from './reminderService';
+import {
+  addDaysIso,
+  DailyMedicationScheduleRecord,
+  DEFAULT_SLOT_TIMES,
+  ReminderRecord,
+} from './reminderService';
 
 /**
  * Builds privacy-conscious calendar event titles so sensitive medication details
@@ -60,7 +65,8 @@ function escapeIcsText(value: string): string {
 export function buildRemindersIcsContent(
   reminders: ReminderRecord[],
   includeMedicineName: boolean,
-  appointments: AppointmentRecord[] = []
+  appointments: AppointmentRecord[] = [],
+  dailySchedules: DailyMedicationScheduleRecord[] = []
 ): string {
   const activeReminders = reminders.filter((r) => r.status !== 'cancelled');
   const activeAppointments = appointments.filter(
@@ -117,6 +123,35 @@ export function buildRemindersIcsContent(
       `DESCRIPTION:${description}`,
       'END:VEVENT'
     );
+  }
+
+  for (const sched of dailySchedules) {
+    if (!sched.active) continue;
+    const todayCompact = new Date().toISOString().slice(0, 10).replaceAll('-', '');
+    for (const slot of sched.slots) {
+      const slotTime = sched.slotTimes[slot] ?? DEFAULT_SLOT_TIMES[slot];
+      const timeCompact = `${slotTime.replace(':', '')}00`;
+      const summary = escapeIcsText(
+        includeMedicineName
+          ? `MediVault Dose: ${sched.medicineName} (${slot})`
+          : `MediVault: Daily ${slot} medication reminder`
+      );
+      const description = escapeIcsText(
+        includeMedicineName
+          ? `Take ${sched.medicineName}${sched.dosage ? ` (${sched.dosage})` : ''} at ${slotTime}.`
+          : 'Open MediVault to view your daily medication intake schedule.'
+      );
+      lines.push(
+        'BEGIN:VEVENT',
+        `UID:medivault-daily-${sched.id}-${slot}@medivault.local`,
+        `DTSTAMP:${stamp}`,
+        `DTSTART:${todayCompact}T${timeCompact}`,
+        'RRULE:FREQ=DAILY',
+        `SUMMARY:${summary}`,
+        `DESCRIPTION:${description}`,
+        'END:VEVENT'
+      );
+    }
   }
 
   lines.push('END:VCALENDAR');

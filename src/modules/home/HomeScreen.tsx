@@ -11,6 +11,7 @@ export interface HomeDiscoveryLaunchParams {
   query: string;
   category: DiscoveryCategoryFilter;
   radiusMeters: number;
+  viewMode?: 'list' | 'map';
 }
 
 interface HomeScreenProps {
@@ -170,6 +171,7 @@ export function HomeScreen({ onOpenCabinet, onLaunchDiscovery }: HomeScreenProps
                   query: searchQuery,
                   category,
                   radiusMeters: radiusKm * 1000,
+                  viewMode: 'map',
                 })
               }
             />

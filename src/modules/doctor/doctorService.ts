@@ -118,8 +118,17 @@ export interface DoctorAccountRecord {
     slotMinutes: number;
   };
   leaveDates: string[];
+  manualSlots?: DoctorManualCalendarSlot[];
   createdAt: string;
   updatedAt: string;
+}
+
+export interface DoctorManualCalendarSlot {
+  id: string;
+  date: string; // YYYY-MM-DD
+  time: string; // HH:MM
+  status: 'available' | 'blocked';
+  note?: string;
 }
 
 export interface SharedPatientReportSummary {
@@ -166,6 +175,7 @@ export function readAllDoctorRecords(): DoctorAccountRecord[] {
     documents: Array.isArray(doc.documents) ? doc.documents : [],
     reviews: Array.isArray(doc.reviews) ? doc.reviews : [],
     leaveDates: Array.isArray(doc.leaveDates) ? doc.leaveDates : [],
+    manualSlots: Array.isArray(doc.manualSlots) ? doc.manualSlots : [],
     dataSource: 'MediVault Registered Provider',
     verificationStatus: normalizeDoctorStatus(doc.verificationStatus),
   }));
@@ -188,6 +198,7 @@ export function syncDoctorsToProviderDirectory(doctors: DoctorAccountRecord[]): 
     clinicName: doc.clinicName || 'Clinic',
     clinicAddress: doc.clinicAddress,
     clinicContact: doc.clinicContact || doc.mobile,
+    email: doc.email,
     websiteUrl: doc.websiteUrl,
     mapUrl: doc.mapUrl,
     city: doc.city || 'City',
@@ -544,6 +555,80 @@ export function removeDoctorLeaveDate(ownerUserId: string, leaveDate: string): D
   const updated: DoctorAccountRecord = {
     ...current,
     leaveDates: current.leaveDates.filter((d) => d !== leaveDate),
+    updatedAt: new Date().toISOString(),
+  };
+  all[index] = updated;
+  writeJson(DOCTORS_DB_KEY, all);
+  syncDoctorsToProviderDirectory(all);
+  return updated;
+}
+
+export function upsertDoctorManualSlot(
+  ownerUserId: string,
+  input: {
+    date: string;
+    time: string;
+    status: 'available' | 'blocked';
+    note?: string;
+  }
+): DoctorAccountRecord {
+  const date = input.date.trim();
+  const time = input.time.trim();
+  if (!isValidIsoDate(date)) {
+    throw new DoctorWorkspaceError('INVALID_LEAVE_DATE');
+  }
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) {
+    throw new DoctorWorkspaceError('INVALID_TIME_WINDOW');
+  }
+
+  const all = readAllDoctorRecords();
+  const index = all.findIndex((d) => d.ownerUserId === ownerUserId);
+  if (index < 0) {
+    throw new DoctorWorkspaceError('DOCTOR_NOT_FOUND');
+  }
+
+  const current = all[index];
+  const existingSlots = Array.isArray(current.manualSlots) ? [...current.manualSlots] : [];
+  const slotIdx = existingSlots.findIndex((s) => s.date === date && s.time === time);
+  const slotEntry: DoctorManualCalendarSlot = {
+    id: slotIdx >= 0 ? existingSlots[slotIdx].id : generateId(),
+    date,
+    time,
+    status: input.status,
+    note: input.note?.trim() || undefined,
+  };
+  if (slotIdx >= 0) {
+    existingSlots[slotIdx] = slotEntry;
+  } else {
+    existingSlots.push(slotEntry);
+  }
+  existingSlots.sort((a, b) => `${a.date}-${a.time}`.localeCompare(`${b.date}-${b.time}`));
+
+  const updated: DoctorAccountRecord = {
+    ...current,
+    manualSlots: existingSlots,
+    updatedAt: new Date().toISOString(),
+  };
+  all[index] = updated;
+  writeJson(DOCTORS_DB_KEY, all);
+  syncDoctorsToProviderDirectory(all);
+  return updated;
+}
+
+export function removeDoctorManualSlot(
+  ownerUserId: string,
+  slotId: string
+): DoctorAccountRecord {
+  const all = readAllDoctorRecords();
+  const index = all.findIndex((d) => d.ownerUserId === ownerUserId);
+  if (index < 0) {
+    throw new DoctorWorkspaceError('DOCTOR_NOT_FOUND');
+  }
+
+  const current = all[index];
+  const updated: DoctorAccountRecord = {
+    ...current,
+    manualSlots: (current.manualSlots ?? []).filter((s) => s.id !== slotId),
     updatedAt: new Date().toISOString(),
   };
   all[index] = updated;

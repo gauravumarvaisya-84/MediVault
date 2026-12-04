@@ -23,3 +23,13 @@ export function sanitizePhoneForTel(rawPhone: string | undefined): string | null
   const cleaned = rawPhone.replace(/[^\d+\-\s()]/g, '').trim();
   return cleaned.length >= 3 ? cleaned : null;
 }
+
+const SAFE_EMAIL_PATTERN = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+
+export function sanitizeMailtoEmail(rawEmail: string | undefined): string | null {
+  if (!rawEmail) return null;
+  const trimmed = rawEmail.trim();
+  if (!trimmed || trimmed.length > 160) return null;
+  if (/[\r\n<>]/.test(trimmed)) return null;
+  return SAFE_EMAIL_PATTERN.test(trimmed) ? trimmed : null;
+}

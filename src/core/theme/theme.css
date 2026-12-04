@@ -705,6 +705,205 @@ select {
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
 }
 
+.mv-map-user-pin {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background-color: #2563EB;
+  border: 3px solid #FFFFFF;
+  box-shadow: 0 0 0 6px rgba(37, 99, 235, 0.25), 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
+/* Chat & Smart Schedule Cards */
+.mv-chat-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  max-height: 360px;
+  overflow-y: auto;
+  padding: 0.75rem;
+  border-radius: 12px;
+  border: 1px solid var(--mv-border);
+  background-color: var(--mv-bg);
+}
+
+.mv-chat-msg {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.7rem 0.85rem;
+  border-radius: 12px;
+  max-width: 90%;
+  border: 1px solid var(--mv-border);
+}
+
+.mv-chat-msg-patient {
+  align-self: flex-end;
+  background-color: var(--mv-tint);
+}
+
+.mv-chat-msg-provider {
+  align-self: flex-start;
+  background-color: var(--mv-surface);
+}
+
+.mv-chat-schedule-card {
+  margin-top: 0.35rem;
+  padding: 0.65rem 0.75rem;
+  border-radius: 10px;
+  border: 1px solid var(--mv-primary);
+  background-color: var(--mv-tint);
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+/* Top-right Circular Profile Avatar & Drawer */
+.mv-profile-menu-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.mv-avatar-btn {
+  width: 42px;
+  height: 42px;
+  border-radius: 999px;
+  border: 2px solid var(--mv-primary);
+  background: var(--mv-tint);
+  color: var(--mv-primary);
+  font-weight: 700;
+  font-size: 0.92rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  overflow: hidden;
+  flex-shrink: 0;
+  padding: 0;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.mv-avatar-btn:hover {
+  transform: scale(1.04);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.12);
+}
+
+.mv-avatar-btn img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.mv-profile-popover {
+  position: absolute;
+  top: calc(100% + 0.55rem);
+  right: 0;
+  width: min(360px, calc(100vw - 1.5rem));
+  max-height: 82vh;
+  overflow-y: auto;
+  z-index: 60;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22);
+}
+
+/* Collapsible Slide Tab Drawers */
+.mv-slide-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.mv-slide-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: fit-content;
+  min-width: 170px;
+}
+
+.mv-slide-chevron {
+  transition: transform 0.22s ease;
+}
+
+.mv-slide-chevron[data-open='true'] {
+  transform: rotate(180deg);
+}
+
+.mv-slide-panel {
+  overflow: hidden;
+  max-height: 0;
+  opacity: 0;
+  transform: translateY(-6px);
+  pointer-events: none;
+  transition: max-height 0.24s ease, opacity 0.2s ease, transform 0.22s ease;
+}
+
+.mv-slide-panel[data-open='true'] {
+  max-height: 420px;
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+  padding-top: 0.35rem;
+}
+
+/* Compact ABDM Clickable Tick Badge */
+.mv-abdm-tick {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.2rem 0.55rem;
+  border-radius: 999px;
+  border: 1px solid var(--mv-primary);
+  background: var(--mv-tint);
+  color: var(--mv-primary);
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.mv-abdm-tick:hover {
+  background: var(--mv-primary);
+  color: #ffffff;
+}
+
+/* Doctor KPI Cards & Tabbed Panel Layout */
+.mv-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 0.65rem;
+}
+
+.mv-kpi-card {
+  padding: 0.75rem 0.9rem;
+  border-radius: 12px;
+  border: 1px solid var(--mv-border);
+  background: var(--mv-tint);
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+
+.mv-kpi-card:hover {
+  border-color: var(--mv-primary);
+  transform: translateY(-1px);
+}
+
+.mv-kpi-value {
+  font-size: 1.35rem;
+  font-weight: 700;
+  color: var(--mv-primary);
+}
+
+.mv-kpi-label {
+  font-size: 0.8rem;
+  color: var(--mv-text-secondary);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

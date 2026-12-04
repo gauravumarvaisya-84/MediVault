@@ -385,3 +385,232 @@ export function dispatchBrowserNotificationsIfPermitted(
 
   return sentCount;
 }
+
+export type DailyIntakeSlot = 'morning' | 'afternoon' | 'night' | 'custom';
+
+export const DEFAULT_SLOT_TIMES: Record<DailyIntakeSlot, string> = {
+  morning: '08:00',
+  afternoon: '13:00',
+  night: '21:00',
+  custom: '16:00',
+};
+
+export interface DailyMedicationScheduleRecord extends ProfileScopedEntity {
+  medicineId?: string;
+  medicineName: string;
+  dosage?: string;
+  customLabel?: string;
+  slots: DailyIntakeSlot[];
+  slotTimes: Record<DailyIntakeSlot, string>;
+  active: boolean;
+  lastTriggeredKeyBySlot?: Partial<Record<DailyIntakeSlot, string>>; // YYYY-MM-DD per slot so alarms fire once per day per slot
+}
+
+const dailyScheduleStore =
+  createProfileScopedStore<DailyMedicationScheduleRecord>('daily_schedules');
+
+export function listDailyMedicationSchedules(
+  ownerUserId: string,
+  profileId: string
+): DailyMedicationScheduleRecord[] {
+  return dailyScheduleStore
+    .listForProfile(ownerUserId, profileId)
+    .sort((a, b) => a.medicineName.localeCompare(b.medicineName));
+}
+
+export function saveDailyMedicationSchedule(
+  ownerUserId: string,
+  profileId: string,
+  input: {
+    id?: string;
+    medicineId?: string;
+    medicineName: string;
+    dosage?: string;
+    customLabel?: string;
+    slots: DailyIntakeSlot[];
+    slotTimes?: Partial<Record<DailyIntakeSlot, string>>;
+    active?: boolean;
+  }
+): DailyMedicationScheduleRecord {
+  const medicineName = input.medicineName.trim();
+  if (!medicineName) {
+    throw new Error('MEDICINE_NAME_REQUIRED');
+  }
+  const normalizedSlots: DailyIntakeSlot[] = Array.from(
+    new Set(
+      (input.slots ?? []).filter(
+        (s): s is DailyIntakeSlot =>
+          s === 'morning' || s === 'afternoon' || s === 'night' || s === 'custom'
+      )
+    )
+  );
+  if (normalizedSlots.length === 0) {
+    throw new Error('AT_LEAST_ONE_INTAKE_SLOT_REQUIRED');
+  }
+
+  const existing = dailyScheduleStore
+    .listForProfile(ownerUserId, profileId)
+    .find(
+      (rec) =>
+        (input.id && rec.id === input.id) ||
+        (input.medicineId && rec.medicineId === input.medicineId) ||
+        rec.medicineName.trim().toLowerCase() === medicineName.toLowerCase()
+    );
+
+  const now = new Date().toISOString();
+  const timePattern = /^([01]\d|2[0-3]):[0-5]\d$/;
+  const mergedTimes: Record<DailyIntakeSlot, string> = {
+    morning:
+      input.slotTimes?.morning && timePattern.test(input.slotTimes.morning)
+        ? input.slotTimes.morning
+        : existing?.slotTimes.morning ?? DEFAULT_SLOT_TIMES.morning,
+    afternoon:
+      input.slotTimes?.afternoon && timePattern.test(input.slotTimes.afternoon)
+        ? input.slotTimes.afternoon
+        : existing?.slotTimes.afternoon ?? DEFAULT_SLOT_TIMES.afternoon,
+    night:
+      input.slotTimes?.night && timePattern.test(input.slotTimes.night)
+        ? input.slotTimes.night
+        : existing?.slotTimes.night ?? DEFAULT_SLOT_TIMES.night,
+    custom:
+      input.slotTimes?.custom && timePattern.test(input.slotTimes.custom)
+        ? input.slotTimes.custom
+        : existing?.slotTimes.custom ?? DEFAULT_SLOT_TIMES.custom,
+  };
+
+  const record: DailyMedicationScheduleRecord = {
+    id: existing?.id ?? input.id ?? generateId(),
+    ownerUserId,
+    profileId,
+    medicineId: input.medicineId ?? existing?.medicineId,
+    medicineName,
+    dosage: input.dosage?.trim() || existing?.dosage,
+    customLabel: input.customLabel?.trim() || existing?.customLabel,
+    slots: normalizedSlots,
+    slotTimes: mergedTimes,
+    active: input.active ?? true,
+    lastTriggeredKeyBySlot: existing?.lastTriggeredKeyBySlot ?? {},
+    createdAt: existing?.createdAt ?? now,
+    updatedAt: now,
+  };
+
+  return dailyScheduleStore.saveForProfile(ownerUserId, profileId, record);
+}
+
+export function deleteDailyMedicationSchedule(
+  ownerUserId: string,
+  profileId: string,
+  scheduleId: string
+): boolean {
+  return dailyScheduleStore.deleteForProfile(ownerUserId, profileId, scheduleId);
+}
+
+export function deleteAllDailyMedicationSchedulesForProfile(
+  ownerUserId: string,
+  profileId: string
+): number {
+  return dailyScheduleStore.deleteAllForProfile(ownerUserId, profileId);
+}
+
+export interface TriggeredIntakeAlarm {
+  scheduleId: string;
+  medicineName: string;
+  dosage?: string;
+  slot: DailyIntakeSlot;
+  scheduledTime: string;
+}
+
+/**
+ * Evaluates due daily intake alarms (Morning / Afternoon / Night) offline using device clock
+ * and dispatches local Notifications (plus Service Worker alarm registration when available).
+ */
+export function evaluateAndTriggerDailyIntakeAlarms(
+  ownerUserId: string,
+  profileId: string,
+  now: Date = new Date()
+): TriggeredIntakeAlarm[] {
+  const prefs = getReminderPreferences();
+  const todayIso = getLocalIsoDate(now);
+  const currentHHMM = `${String(now.getHours()).padStart(2, '0')}:${String(
+    now.getMinutes()
+  ).padStart(2, '0')}`;
+
+  const schedules = dailyScheduleStore.listForProfile(ownerUserId, profileId);
+  const triggered: TriggeredIntakeAlarm[] = [];
+
+  for (const sched of schedules) {
+    if (!sched.active) continue;
+    const updatedMap = { ...(sched.lastTriggeredKeyBySlot ?? {}) };
+    let changed = false;
+
+    for (const slot of sched.slots) {
+      const scheduledTime = sched.slotTimes[slot] ?? DEFAULT_SLOT_TIMES[slot];
+      if (scheduledTime <= currentHHMM && updatedMap[slot] !== todayIso) {
+        triggered.push({
+          scheduleId: sched.id,
+          medicineName: sched.medicineName,
+          dosage: sched.dosage,
+          slot,
+          scheduledTime,
+        });
+        updatedMap[slot] = todayIso;
+        changed = true;
+
+        if (
+          prefs.notificationMode !== 'disabled' &&
+          getBrowserNotificationPermission() === 'granted'
+        ) {
+          const dosagePart = sched.dosage ? ` — Dosage: ${sched.dosage}` : '';
+          try {
+            new window.Notification(`MediVault Alarm: ${sched.medicineName}`, {
+              body: `Scheduled ${slot} (${scheduledTime}) intake${dosagePart}`,
+              tag: `medivault-intake-${sched.id}-${slot}-${todayIso}`,
+              silent: prefs.notificationMode === 'silent',
+              requireInteraction: prefs.notificationMode === 'enabled',
+            });
+          } catch {
+            // Ignore restricted browser WebView errors; UI alarm banner remains visible
+          }
+        }
+      }
+    }
+
+    if (changed) {
+      dailyScheduleStore.saveForProfile(ownerUserId, profileId, {
+        ...sched,
+        lastTriggeredKeyBySlot: updatedMap,
+        updatedAt: now.toISOString(),
+      });
+    }
+  }
+
+  // Push non-sensitive alarm schedules cleanly to active Service Worker for offline background ticks
+  try {
+    if (
+      typeof navigator !== 'undefined' &&
+      'serviceWorker' in navigator &&
+      navigator.serviceWorker.controller &&
+      prefs.notificationMode !== 'disabled'
+    ) {
+      navigator.serviceWorker.controller.postMessage({
+        type: 'MEDIVAULT_SYNC_DAILY_ALARMS',
+        silent: prefs.notificationMode === 'silent',
+        alarms: schedules
+          .filter((s) => s.active)
+          .flatMap((s) =>
+            s.slots.map((slot) => ({
+              id: `${s.id}:${slot}`,
+              medicineName: s.medicineName,
+              dosage: s.dosage || '',
+              slot,
+              time: s.slotTimes[slot] ?? DEFAULT_SLOT_TIMES[slot],
+            }))
+          ),
+      });
+    }
+  } catch {
+    // Offline fallback without SW controller still triggers via evaluateAndTriggerDailyIntakeAlarms
+  }
+
+  return triggered;
+}

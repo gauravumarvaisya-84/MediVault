@@ -1,3 +1,4 @@
+import { getAppConfig } from '../../core/config/env';
 import { generateId } from '../../core/security/passwordCrypto';
 import { readJson, writeJson } from '../../core/storage/localStore';
 import {
@@ -50,12 +51,16 @@ export interface HealthcareListing {
   lon: number;
   distanceKm: number;
   phone?: string;
+  email?: string;
   website?: string;
   openingHours?: string;
   trustLabel: TrustLabel;
   providerStatus?: DoctorVerificationStatus;
   confirmationStatus: ConfirmationStatus;
-  source: 'MediVault Provider' | 'OpenStreetMap';
+  source: 'MediVault Provider' | 'OpenStreetMap' | 'ABDM HPR' | 'ABDM HFR';
+  registrationNumber?: string;
+  estimatedDriveMinutes?: number;
+  estimatedWalkMinutes?: number;
   lastUpdated?: string;
 }
 
@@ -121,6 +126,35 @@ export function calculateDistanceKm(
       Math.sin(dLon / 2);
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   return Math.round(earthRadiusKm * c * 10) / 10;
+}
+
+export function estimateTravelTimeMinutes(distanceKm: number): {
+  driveMinutes: number;
+  walkMinutes: number;
+} {
+  const safeKm = Math.max(0.1, Number.isFinite(distanceKm) ? distanceKm : 0.1);
+  // Estimate city traffic (~25 km/h -> 2.4 min/km) and walking (~4.8 km/h -> 12.5 min/km)
+  return {
+    driveMinutes: Math.max(1, Math.round(safeKm * 2.4)),
+    walkMinutes: Math.max(1, Math.round(safeKm * 12.5)),
+  };
+}
+
+export function recalculateListingDistances(
+  listings: HealthcareListing[],
+  fromLat: number,
+  fromLon: number
+): HealthcareListing[] {
+  return listings.map((item) => {
+    const distanceKm = calculateDistanceKm(fromLat, fromLon, item.lat, item.lon);
+    const travel = estimateTravelTimeMinutes(distanceKm);
+    return {
+      ...item,
+      distanceKm,
+      estimatedDriveMinutes: travel.driveMinutes,
+      estimatedWalkMinutes: travel.walkMinutes,
+    };
+  });
 }
 
 function formatOsmAddress(tags: Record<string, string>): string | undefined {
@@ -191,8 +225,11 @@ export function normalizeOverpassElements(
     seen.add(id);
 
     const phone = tags['contact:phone'] || tags.phone || undefined;
+    const email = tags['contact:email'] || tags.email || undefined;
     const website = tags['contact:website'] || tags.website || undefined;
     const specialty = tags['healthcare:speciality'] || undefined;
+    const distanceKm = calculateDistanceKm(centerLat, centerLon, lat, lon);
+    const travel = estimateTravelTimeMinutes(distanceKm);
 
     results.push({
       id,
@@ -204,8 +241,11 @@ export function normalizeOverpassElements(
       address: formatOsmAddress(tags),
       lat,
       lon,
-      distanceKm: calculateDistanceKm(centerLat, centerLon, lat, lon),
+      distanceKm,
+      estimatedDriveMinutes: travel.driveMinutes,
+      estimatedWalkMinutes: travel.walkMinutes,
       phone,
+      email,
       website,
       openingHours: tags.opening_hours || undefined,
       trustLabel: 'public_osm',
@@ -302,12 +342,274 @@ export async function geocodeCityOrArea(
   return place;
 }
 
+/**
+ * Address-to-Coordinate geocoding using Geoapify or Mapbox free tier (via /api/geocode
+ * server proxy or configured VITE_* public token), falling back cleanly to OpenStreetMap
+ * Nominatim for unkeyed local testing.
+ */
+export async function geocodeAddressWithProvider(
+  query: string,
+  fetchFn: typeof fetch = fetch
+): Promise<GeocodedPlace> {
+  const trimmed = query.trim();
+  const normalized = trimmed.toLowerCase();
+  if (!normalized) {
+    throw new DiscoveryServiceError('GEOCODE_NOT_FOUND');
+  }
+
+  const cache = readJson<Record<string, CachedGeocodeEntry>>(GEOCODE_CACHE_KEY, {});
+  const cached = cache[normalized];
+  if (cached && Date.now() - cached.cachedAt < CACHE_TTL_MS) {
+    return cached.place;
+  }
+
+  const saveCachedPlace = (place: GeocodedPlace): GeocodedPlace => {
+    cache[normalized] = { query: normalized, cachedAt: Date.now(), place };
+    writeJson(GEOCODE_CACHE_KEY, cache);
+    return place;
+  };
+
+  // 1. Check backend capabilities so unkeyed local sessions do not emit 503 console noise
+  const caps = await getDiscoveryServerCapabilities(fetchFn);
+  if (caps.geocodeConfigured) {
+    try {
+      const serverRes = await fetchFn(`/api/geocode?q=${encodeURIComponent(trimmed)}`, {
+        headers: { Accept: 'application/json' },
+      });
+      if (serverRes.ok) {
+        const parsed = (await serverRes.json()) as Partial<GeocodedPlace>;
+        if (typeof parsed.lat === 'number' && typeof parsed.lon === 'number') {
+          return saveCachedPlace({
+            displayName: parsed.displayName || trimmed,
+            lat: parsed.lat,
+            lon: parsed.lon,
+          });
+        }
+      }
+    } catch {
+      // Fallback cleanly when /api/geocode is offline/unconfigured
+    }
+  }
+
+  const config = getAppConfig();
+  if (config.geoapifyApiKey) {
+    try {
+      const geoUrl = `https://api.geoapify.com/v1/geocode/search?text=${encodeURIComponent(
+        trimmed
+      )}&limit=1&apiKey=${encodeURIComponent(config.geoapifyApiKey)}`;
+      const res = await fetchFn(geoUrl, { headers: { Accept: 'application/json' } });
+      if (res.ok) {
+        const json = (await res.json()) as {
+          features?: Array<{ properties?: { formatted?: string; lat?: number; lon?: number } }>;
+        };
+        const p = json.features?.[0]?.properties;
+        if (p && typeof p.lat === 'number' && typeof p.lon === 'number') {
+          return saveCachedPlace({
+            displayName: p.formatted || trimmed,
+            lat: p.lat,
+            lon: p.lon,
+          });
+        }
+      }
+    } catch {
+      // Fall through to Mapbox / Nominatim
+    }
+  }
+
+  if (config.mapboxAccessToken) {
+    try {
+      const mbUrl = `https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(
+        trimmed
+      )}.json?limit=1&access_token=${encodeURIComponent(config.mapboxAccessToken)}`;
+      const res = await fetchFn(mbUrl, { headers: { Accept: 'application/json' } });
+      if (res.ok) {
+        const json = (await res.json()) as {
+          features?: Array<{ place_name?: string; center?: [number, number] }>;
+        };
+        const f = json.features?.[0];
+        if (f && Array.isArray(f.center) && f.center.length >= 2) {
+          return saveCachedPlace({
+            displayName: f.place_name || trimmed,
+            lat: Number(f.center[1]),
+            lon: Number(f.center[0]),
+          });
+        }
+      }
+    } catch {
+      // Fall through to Nominatim
+    }
+  }
+
+  return geocodeCityOrArea(trimmed, fetchFn);
+}
+
+export async function geocodeMissingCoordinates(
+  listings: HealthcareListing[],
+  centerLat: number,
+  centerLon: number,
+  fetchFn: typeof fetch = fetch
+): Promise<HealthcareListing[]> {
+  const updated: HealthcareListing[] = [];
+  for (const item of listings) {
+    const hasRealCoords = Number.isFinite(item.lat) && Number.isFinite(item.lon) && !(item.lat === 0 && item.lon === 0);
+    if (hasRealCoords) {
+      updated.push(item);
+      continue;
+    }
+    const addr = item.address || item.name;
+    try {
+      const place = await geocodeAddressWithProvider(addr, fetchFn);
+      const distanceKm = calculateDistanceKm(centerLat, centerLon, place.lat, place.lon);
+      const travel = estimateTravelTimeMinutes(distanceKm);
+      updated.push({
+        ...item,
+        lat: place.lat,
+        lon: place.lon,
+        distanceKm,
+        estimatedDriveMinutes: travel.driveMinutes,
+        estimatedWalkMinutes: travel.walkMinutes,
+      });
+    } catch {
+      // Skip markers with no usable coordinates rather than fabricating pins
+    }
+  }
+  return updated;
+}
+
+export interface DiscoveryServerCapabilities {
+  geocodeConfigured: boolean;
+  abdmConfigured: boolean;
+}
+
+let cachedCapabilities: DiscoveryServerCapabilities | null = null;
+
+export async function getDiscoveryServerCapabilities(
+  fetchFn: typeof fetch = fetch
+): Promise<DiscoveryServerCapabilities> {
+  if (cachedCapabilities && fetchFn === fetch) {
+    return cachedCapabilities;
+  }
+  try {
+    const res = await fetchFn('/api/discovery/capabilities', {
+      headers: { Accept: 'application/json' },
+    });
+    if (res.ok) {
+      const json = (await res.json()) as Partial<DiscoveryServerCapabilities>;
+      const caps: DiscoveryServerCapabilities = {
+        geocodeConfigured: Boolean(json.geocodeConfigured),
+        abdmConfigured: Boolean(json.abdmConfigured),
+      };
+      if (fetchFn === fetch) cachedCapabilities = caps;
+      return caps;
+    }
+  } catch {
+    // Ignore capability probe failures in test/offline runners
+  }
+  return { geocodeConfigured: false, abdmConfigured: false };
+}
+
+export function resetDiscoveryCapabilitiesCacheForTests(): void {
+  cachedCapabilities = null;
+}
+
+export interface AbdmGatewayResult {
+  listings: HealthcareListing[];
+  status: 'connected' | 'unconfigured' | 'unavailable';
+}
+
+export async function fetchAbdmDirectoryListings(options: {
+  query: string;
+  centerLat: number;
+  centerLon: number;
+  radiusMeters?: number;
+  fetchFn?: typeof fetch;
+}): Promise<AbdmGatewayResult> {
+  const fetchFn = options.fetchFn ?? fetch;
+  const maxKm = (options.radiusMeters ?? 5000) / 1000;
+  try {
+    const caps = await getDiscoveryServerCapabilities(fetchFn);
+    if (!caps.abdmConfigured) {
+      return { listings: [], status: 'unconfigured' };
+    }
+    const res = await fetchFn(
+      `/api/providers/abdm?q=${encodeURIComponent(options.query.trim())}&type=all&limit=15`,
+      { headers: { Accept: 'application/json' } }
+    );
+    if (res.status === 503) {
+      return { listings: [], status: 'unconfigured' };
+    }
+    if (!res.ok) {
+      return { listings: [], status: 'unavailable' };
+    }
+    const payload = (await res.json()) as {
+      records?: Array<{
+        id: string;
+        name: string;
+        category: ProviderCategory;
+        specialty?: string;
+        address?: string;
+        city?: string;
+        phone?: string;
+        email?: string;
+        website?: string;
+        registrationNumber?: string;
+        lat?: number;
+        lon?: number;
+        source: 'ABDM HPR' | 'ABDM HFR';
+      }>;
+    };
+    const rawList = Array.isArray(payload.records) ? payload.records : [];
+    const mapped: HealthcareListing[] = [];
+    for (const rec of rawList) {
+      const addressStr = rec.address || rec.city;
+      const lat = typeof rec.lat === 'number' ? rec.lat : 0;
+      const lon = typeof rec.lon === 'number' ? rec.lon : 0;
+      const distanceKm = lat && lon ? calculateDistanceKm(options.centerLat, options.centerLon, lat, lon) : 0;
+      const travel = estimateTravelTimeMinutes(distanceKm);
+      mapped.push({
+        id: rec.id,
+        osmType: 'abdm',
+        osmId: 0,
+        name: rec.name,
+        category: rec.category,
+        specialty: rec.specialty,
+        address: addressStr,
+        lat,
+        lon,
+        distanceKm,
+        estimatedDriveMinutes: travel.driveMinutes,
+        estimatedWalkMinutes: travel.walkMinutes,
+        phone: rec.phone,
+        email: rec.email,
+        website: rec.website,
+        registrationNumber: rec.registrationNumber,
+        trustLabel: 'credential_verified',
+        providerStatus: 'credential_verified',
+        confirmationStatus: 'recently_confirmed',
+        source: rec.source,
+      });
+    }
+    const geocoded = await geocodeMissingCoordinates(
+      mapped,
+      options.centerLat,
+      options.centerLon,
+      fetchFn
+    );
+    return {
+      listings: geocoded.filter((item) => item.distanceKm <= maxKm || maxKm >= 50),
+      status: 'connected',
+    };
+  } catch {
+    return { listings: [], status: 'unavailable' };
+  }
+}
+
 const OVERPASS_ENDPOINTS = [
   'https://overpass-api.de/api/interpreter',
   'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
   'https://overpass.kumi.systems/api/interpreter',
 ];
-const OVERPASS_TIMEOUT_MS = 8_000;
+const OVERPASS_TIMEOUT_MS = 4_500;
 
 async function fallbackNominatimPoiSearch(
   lat: number,
@@ -326,6 +628,7 @@ async function fallbackNominatimPoiSearch(
     { q: 'hospital', category: 'hospital' },
     { q: 'pharmacy', category: 'pharmacy' },
     { q: 'clinic', category: 'clinic' },
+    { q: 'medical', category: 'clinic' },
   ];
 
   const collected: HealthcareListing[] = [];
@@ -381,6 +684,7 @@ async function fallbackNominatimPoiSearch(
               : row.type === 'doctors'
                 ? 'doctor'
                 : spec.category;
+        const travel = estimateTravelTimeMinutes(distanceKm);
 
         collected.push({
           id,
@@ -392,6 +696,8 @@ async function fallbackNominatimPoiSearch(
           lat: pLat,
           lon: pLon,
           distanceKm,
+          estimatedDriveMinutes: travel.driveMinutes,
+          estimatedWalkMinutes: travel.walkMinutes,
           phone: row.extratags?.['contact:phone'] || row.extratags?.phone || undefined,
           website:
             row.extratags?.['contact:website'] || row.extratags?.website || undefined,
@@ -428,7 +734,7 @@ export async function fetchNearbyHealthcareFromOsm(
   // Respect custom mocked fetchFn single-endpoint behavior in tests while trying
   // backup public Overpass mirrors in live runtime if the primary returns 5xx/times out.
   const endpoints = fetchFn === fetch ? OVERPASS_ENDPOINTS : [OVERPASS_ENDPOINTS[0]];
-  let response: Response | null = null;
+  let parsedJson: { elements?: RawOverpassElement[] } | null = null;
   let lastErrorCode: 'RATE_LIMITED' | 'NETWORK_FAILED' = 'NETWORK_FAILED';
 
   for (const endpoint of endpoints) {
@@ -459,7 +765,14 @@ export async function fetchNearbyHealthcareFromOsm(
         continue;
       }
 
-      response = candidate;
+      // Overpass mirrors sometimes return HTTP 200 with HTML/XML error pages — validate JSON inside loop
+      const bodyJson = (await candidate.json()) as { elements?: RawOverpassElement[] };
+      if (!bodyJson || !Array.isArray(bodyJson.elements)) {
+        lastErrorCode = 'NETWORK_FAILED';
+        continue;
+      }
+
+      parsedJson = bodyJson;
       break;
     } catch (err) {
       if (err instanceof DiscoveryServiceError) {
@@ -471,7 +784,7 @@ export async function fetchNearbyHealthcareFromOsm(
     }
   }
 
-  if (!response) {
+  if (!parsedJson) {
     if (fetchFn === fetch) {
       const nominatimListings = await fallbackNominatimPoiSearch(
         lat,
@@ -492,8 +805,7 @@ export async function fetchNearbyHealthcareFromOsm(
     throw new DiscoveryServiceError(lastErrorCode);
   }
 
-  const json = (await response.json()) as { elements?: RawOverpassElement[] };
-  const listings = normalizeOverpassElements(json.elements ?? [], lat, lon);
+  const listings = normalizeOverpassElements(parsedJson.elements ?? [], lat, lon);
 
   cache[cacheKey] = {
     key: cacheKey,
@@ -543,6 +855,7 @@ export function findMatchingRegisteredListings(options: {
     const normalizedStatus = normalizeDoctorStatus(provider.verificationStatus);
     const verified = isDoctorCredentialVerified(normalizedStatus);
 
+    const travel = estimateTravelTimeMinutes(distanceKm);
     results.push({
       id: `mv:${provider.id}`,
       osmType: 'medivault',
@@ -558,7 +871,10 @@ export function findMatchingRegisteredListings(options: {
       lat: provider.lat ?? options.centerLat,
       lon: provider.lon ?? options.centerLon,
       distanceKm,
+      estimatedDriveMinutes: travel.driveMinutes,
+      estimatedWalkMinutes: travel.walkMinutes,
       phone: provider.clinicContact,
+      email: provider.email,
       website: provider.websiteUrl || provider.bookingUrl,
       openingHours: `${provider.workingHours.startTime}–${provider.workingHours.endTime}`,
       trustLabel: verified

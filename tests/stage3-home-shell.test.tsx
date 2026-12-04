@@ -87,7 +87,7 @@ describe('Stage 3 Splash, Clean Home Screen & 5-Tab Bottom Navigation', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Pharmacy' }));
     fireEvent.click(screen.getByRole('button', { name: '10 km' }));
     fireEvent.click(screen.getByRole('button', { name: 'Search Nearby Healthcare' }));
-    expect(screen.getByText('Discover Healthcare')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Discover Healthcare' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Pharmacy' })).toHaveAttribute(
       'aria-pressed',
       'true'

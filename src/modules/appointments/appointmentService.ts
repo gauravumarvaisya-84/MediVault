@@ -29,6 +29,7 @@ export interface RegisteredProviderProfile {
   clinicName: string;
   clinicAddress?: string;
   clinicContact?: string;
+  email?: string;
   websiteUrl?: string;
   mapUrl?: string;
   city: string;

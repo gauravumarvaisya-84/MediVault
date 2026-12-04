@@ -7,8 +7,9 @@ coverage/
 .vite/
 *.tsbuildinfo
 
-# Local architecture notes (kept private per owner request)
+# Local architecture & audit notes (kept private and excluded from public deployment)
 docs/ai-context/APP_ARCHITECTURE.md
+AUDIT.md
 
 # Environment & secrets (never commit real .env files)
 .env

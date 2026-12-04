@@ -18,6 +18,7 @@ import { useI18n } from '../../core/i18n/I18nProvider';
 import { useTheme } from '../../core/theme/ThemeProvider';
 import { AccessibleButton } from '../../shared/components/AccessibleButton';
 import { BrandLogo } from '../../shared/components/BrandLogo';
+import { TopBarProfileMenu } from '../../shared/components/TopBarProfileMenu';
 import { useAuth } from '../auth/AuthContext';
 import { ABDM_HPR_SEARCH_URL } from '../doctor/doctorService';
 import {
@@ -155,6 +156,16 @@ export function AdminDashboard() {
               icon={<LogOut size={18} />}
               label={t('auth.signOut')}
               onClick={() => void handleOwnerSignOut()}
+            />
+            <TopBarProfileMenu
+              roleLabel={t('admin.portalBadge')}
+              extraDetails={[
+                { label: 'Users', value: String(health.totalUsers) },
+                { label: 'Pending Doctors', value: String(health.pendingDoctors) },
+                { label: 'Audit Entries', value: String(auditLog.length) },
+              ]}
+              onOpenProfileSettings={() => setActiveTab('settings')}
+              onSignOutOverride={() => void handleOwnerSignOut()}
             />
           </div>
         </div>

@@ -1,10 +1,12 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  BellRing,
   Camera,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Clock,
   Edit3,
   Eye,
   EyeOff,
@@ -22,7 +24,13 @@ import { AccessibleButton } from '../../shared/components/AccessibleButton';
 import { useAuth } from '../auth/AuthContext';
 import {
   classifyMedicineExpiry,
+  DailyIntakeSlot,
+  DEFAULT_SLOT_TIMES,
+  deleteDailyMedicationSchedule,
+  evaluateAndTriggerDailyIntakeAlarms,
   getLocalIsoDate,
+  listDailyMedicationSchedules,
+  saveDailyMedicationSchedule,
 } from '../reminders/reminderService';
 import { PhotoUploadError, readImageAsDataUrl } from './imageCaptureHelper';
 import { runMedicineImageOcr } from './ocrScanner';
@@ -130,6 +138,21 @@ export function MedicineCabinetView({
   const [ocrRunning, setOcrRunning] = useState(false);
   const [ocrStatusMessage, setOcrStatusMessage] = useState<string | null>(null);
   const [ocrRawText, setOcrRawText] = useState<string | null>(null);
+  const [ocrConfidence, setOcrConfidence] = useState<number | null>(null);
+  const [ocrLowConfidence, setOcrLowConfidence] = useState(false);
+  const [ocrPreprocessed, setOcrPreprocessed] = useState(false);
+  const [ocrFrequency, setOcrFrequency] = useState('');
+  const [ocrPartialExpiry, setOcrPartialExpiry] = useState<string | null>(null);
+
+  // Daily Morning / Afternoon / Night intake reminder fields
+  const [dailySlots, setDailySlots] = useState<DailyIntakeSlot[]>([]);
+  const [dailyDosage, setDailyDosage] = useState('');
+  const [slotTimes, setSlotTimes] = useState<Record<DailyIntakeSlot, string>>({
+    morning: DEFAULT_SLOT_TIMES.morning,
+    afternoon: DEFAULT_SLOT_TIMES.afternoon,
+    night: DEFAULT_SLOT_TIMES.night,
+    custom: DEFAULT_SLOT_TIMES.custom,
+  });
 
   const [formError, setFormError] = useState<string | null>(null);
   const [expandedPhotoId, setExpandedPhotoId] = useState<string | null>(null);
@@ -149,6 +172,13 @@ export function MedicineCabinetView({
     void refreshTick;
     void externalRefreshTick;
     return listMedicinesForProfile(session.userId, activeProfile.id);
+  }, [session, activeProfile, refreshTick, externalRefreshTick]);
+
+  const dailySchedules = useMemo(() => {
+    if (!session || !activeProfile) return [];
+    void refreshTick;
+    void externalRefreshTick;
+    return listDailyMedicationSchedules(session.userId, activeProfile.id);
   }, [session, activeProfile, refreshTick, externalRefreshTick]);
 
   const visibleMedicines = useMemo(() => {
@@ -196,6 +226,14 @@ export function MedicineCabinetView({
     setPhotoDataUrl(undefined);
     setOcrStatusMessage(null);
     setOcrRawText(null);
+    setOcrConfidence(null);
+    setOcrLowConfidence(false);
+    setOcrPreprocessed(false);
+    setOcrFrequency('');
+    setOcrPartialExpiry(null);
+    setDailySlots([]);
+    setDailyDosage('');
+    setSlotTimes({ ...DEFAULT_SLOT_TIMES });
     setFormError(null);
     setShowMoreDetails(false);
     setShowForm(false);
@@ -225,6 +263,17 @@ export function MedicineCabinetView({
     setPhotoDataUrl(med.photoDataUrl);
     setOcrStatusMessage(null);
     setOcrRawText(null);
+    setOcrConfidence(null);
+    setOcrLowConfidence(false);
+    setOcrPreprocessed(false);
+    setOcrFrequency('');
+    setOcrPartialExpiry(null);
+    const matchedSchedule = dailySchedules.find(
+      (s) => s.medicineId === med.id || s.medicineName.toLowerCase() === med.name.toLowerCase()
+    );
+    setDailySlots(matchedSchedule?.slots ?? []);
+    setDailyDosage(matchedSchedule?.dosage ?? med.strength ?? '');
+    setSlotTimes(matchedSchedule?.slotTimes ?? { ...DEFAULT_SLOT_TIMES });
     setFormError(null);
     setShowMoreDetails(
       Boolean(
@@ -253,6 +302,10 @@ export function MedicineCabinetView({
     setShowForm(true);
     setOcrStatusMessage(null);
     setOcrRawText(null);
+    setOcrConfidence(null);
+    setOcrLowConfidence(false);
+    setOcrPreprocessed(false);
+    setOcrPartialExpiry(null);
 
     try {
       const dataUrl = await readImageAsDataUrl(file);
@@ -260,11 +313,23 @@ export function MedicineCabinetView({
       setOcrRunning(true);
       try {
         const extracted = await runMedicineImageOcr(dataUrl);
+        setOcrConfidence(extracted.confidence ?? null);
+        setOcrLowConfidence(Boolean(extracted.lowConfidence));
+        setOcrPreprocessed(Boolean(extracted.preprocessed));
+        setOcrPartialExpiry(extracted.partialExpiryHint ?? null);
         if (extracted.rawText) {
           setOcrRawText(extracted.rawText);
           if (extracted.name) setName((prev) => prev || extracted.name!);
           if (extracted.brandName) setBrandName((prev) => prev || extracted.brandName!);
           if (extracted.strength) setStrength((prev) => prev || extracted.strength!);
+          if (extracted.dosage) setDailyDosage((prev) => prev || extracted.dosage!);
+          if (extracted.frequency) {
+            setOcrFrequency(extracted.frequency);
+            setNotes((prev) => prev || `Frequency: ${extracted.frequency}`);
+          }
+          if (extracted.suggestedSlots && extracted.suggestedSlots.length > 0) {
+            setDailySlots(extracted.suggestedSlots);
+          }
           if (extracted.form) setFormType((prev) => prev || extracted.form!);
           if (extracted.expiryDate) setExpiryDate((prev) => prev || extracted.expiryDate!);
           if (extracted.manufacturingDate) {
@@ -284,8 +349,13 @@ export function MedicineCabinetView({
           ) {
             setShowMoreDetails(true);
           }
-          setOcrStatusMessage(t('cabinet.ocrReviewBanner'));
+          setOcrStatusMessage(
+            extracted.lowConfidence
+              ? t('cabinet.ocrLowConfidenceBanner')
+              : t('cabinet.ocrReviewBanner')
+          );
         } else {
+          setOcrLowConfidence(true);
           setOcrStatusMessage(t('cabinet.ocrFailedBanner'));
         }
       } catch {
@@ -347,7 +417,7 @@ export function MedicineCabinetView({
     }
 
     try {
-      saveMedicineForProfile(session.userId, activeProfile.id, {
+      const saved = saveMedicineForProfile(session.userId, activeProfile.id, {
         id: editingId,
         name,
         expiryDate,
@@ -363,6 +433,25 @@ export function MedicineCabinetView({
         notes: notes || undefined,
         photoDataUrl,
       });
+
+      const existingSched = dailySchedules.find(
+        (s) => s.medicineId === saved.id || s.medicineName.toLowerCase() === saved.name.toLowerCase()
+      );
+      if (dailySlots.length > 0) {
+        saveDailyMedicationSchedule(session.userId, activeProfile.id, {
+          id: existingSched?.id,
+          medicineId: saved.id,
+          medicineName: saved.name,
+          dosage: dailyDosage.trim() || strength.trim() || undefined,
+          slots: dailySlots,
+          slotTimes,
+          active: true,
+        });
+        evaluateAndTriggerDailyIntakeAlarms(session.userId, activeProfile.id);
+      } else if (existingSched) {
+        deleteDailyMedicationSchedule(session.userId, activeProfile.id, existingSched.id);
+      }
+
       setRefreshTick((n) => n + 1);
       onDataChanged?.();
       resetForm();
@@ -552,8 +641,28 @@ export function MedicineCabinetView({
             )}
 
             {ocrStatusMessage && (
-              <div className="mv-alert-warning" role="status">
-                {ocrStatusMessage}
+              <div className="mv-alert-warning mv-stack" role="status">
+                <div>{ocrStatusMessage}</div>
+                <div className="mv-tag-row">
+                  {ocrPreprocessed && (
+                    <span className="mv-badge">{t('cabinet.ocrPreprocessedBadge')}</span>
+                  )}
+                  {ocrConfidence !== null && (
+                    <span
+                      className={`mv-badge ${ocrLowConfidence ? 'mv-badge-warning' : ''}`}
+                    >
+                      {t('cabinet.ocrConfidenceBadge', { score: ocrConfidence })}
+                    </span>
+                  )}
+                  {ocrFrequency && (
+                    <span className="mv-badge">{ocrFrequency}</span>
+                  )}
+                  {ocrPartialExpiry && (
+                    <span className="mv-badge mv-badge-warning">
+                      {t('cabinet.ocrPartialExpiryHint', { date: ocrPartialExpiry })}
+                    </span>
+                  )}
+                </div>
               </div>
             )}
 
@@ -798,6 +907,91 @@ export function MedicineCabinetView({
               </div>
             )}
 
+            {/* Daily Morning / Afternoon / Night Offline Intake Alarms */}
+            <fieldset
+              className="mv-card-tint mv-stack"
+              style={{ margin: 0, borderRadius: '12px' }}
+            >
+              <legend className="mv-label" style={{ padding: '0 0.35rem' }}>
+                <span className="mv-brand">
+                  <BellRing size={16} aria-hidden="true" />
+                  <span>{t('cabinet.dailyScheduleTitle')}</span>
+                </span>
+              </legend>
+              <p className="mv-help-text" style={{ marginBottom: 0, fontSize: '0.84rem' }}>
+                {t('cabinet.dailyScheduleHelp')}
+              </p>
+
+              <div className="mv-field">
+                <label className="mv-label" htmlFor="med-daily-dosage">
+                  {t('cabinet.dailyDosageLabel')}
+                </label>
+                <input
+                  id="med-daily-dosage"
+                  name="med-daily-dosage"
+                  className="mv-input"
+                  type="text"
+                  placeholder={t('cabinet.dailyDosagePlaceholder')}
+                  value={dailyDosage}
+                  onChange={(e) => setDailyDosage(e.target.value)}
+                />
+              </div>
+
+              <div className="mv-filter-grid">
+                {(['morning', 'afternoon', 'night', 'custom'] as const).map((slot) => {
+                  const checked = dailySlots.includes(slot);
+                  const labelKey =
+                    slot === 'morning'
+                      ? 'cabinet.slotMorning'
+                      : slot === 'afternoon'
+                        ? 'cabinet.slotAfternoon'
+                        : slot === 'night'
+                          ? 'cabinet.slotNight'
+                          : 'cabinet.slotCustom';
+                  return (
+                    <div key={slot} className="mv-card mv-stack" style={{ padding: '0.75rem' }}>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                        <input
+                          id={`med-slot-${slot}`}
+                          name={`med-slot-${slot}`}
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setDailySlots((prev) => Array.from(new Set([...prev, slot])));
+                            } else {
+                              setDailySlots((prev) => prev.filter((s) => s !== slot));
+                            }
+                          }}
+                        />
+                        <strong>{t(labelKey)}</strong>
+                      </label>
+                      {checked && (
+                        <div className="mv-field">
+                          <label className="mv-label" htmlFor={`med-slot-time-${slot}`}>
+                            <Clock size={14} aria-hidden="true" /> {t('cabinet.slotTimeLabel')}
+                          </label>
+                          <input
+                            id={`med-slot-time-${slot}`}
+                            name={`med-slot-time-${slot}`}
+                            className="mv-input"
+                            type="time"
+                            value={slotTimes[slot]}
+                            onChange={(e) =>
+                              setSlotTimes((prev) => ({
+                                ...prev,
+                                [slot]: e.target.value,
+                              }))
+                            }
+                          />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </fieldset>
+
             {formError ? (
               <div className="mv-alert-error" role="alert">
                 {formError}
@@ -809,7 +1003,13 @@ export function MedicineCabinetView({
                 type="submit"
                 variant="primary"
                 icon={<CheckCircle2 size={18} />}
-                label={editingId ? t('cabinet.updateMedicine') : t('cabinet.saveMedicine')}
+                label={
+                  editingId
+                    ? t('cabinet.updateMedicine')
+                    : entryMode === 'ocr'
+                      ? t('cabinet.confirmAndSave')
+                      : t('cabinet.saveMedicine')
+                }
               />
               <AccessibleButton
                 icon={<X size={18} />}
@@ -912,6 +1112,12 @@ export function MedicineCabinetView({
           <div className="mv-stack">
             {visibleMedicines.map((med) => {
               const isPhotoExpanded = expandedPhotoId === med.id;
+              const matchedSched = dailySchedules.find(
+                (s) =>
+                  s.active &&
+                  (s.medicineId === med.id ||
+                    s.medicineName.toLowerCase() === med.name.toLowerCase())
+              );
               return (
                 <article key={med.id} className="mv-med-card">
                   <div className="mv-row" style={{ alignItems: 'flex-start' }}>
@@ -951,6 +1157,28 @@ export function MedicineCabinetView({
                     <p className="mv-help-text" style={{ marginBottom: 0 }}>
                       {med.notes}
                     </p>
+                  ) : null}
+
+                  {matchedSched && matchedSched.slots.length > 0 ? (
+                    <div className="mv-tag-row">
+                      <span className="mv-badge">
+                        <BellRing size={14} aria-hidden="true" />{' '}
+                        {matchedSched.slots
+                          .map((s) => {
+                            const key =
+                              s === 'morning'
+                                ? 'cabinet.slotMorning'
+                                : s === 'afternoon'
+                                  ? 'cabinet.slotAfternoon'
+                                  : s === 'night'
+                                    ? 'cabinet.slotNight'
+                                    : 'cabinet.slotCustom';
+                            return `${t(key)} ${matchedSched.slotTimes[s]}`;
+                          })
+                          .join(' • ')}
+                        {matchedSched.dosage ? ` (${matchedSched.dosage})` : ''}
+                      </span>
+                    </div>
                   ) : null}
 
                   {isPhotoExpanded && med.photoDataUrl ? (

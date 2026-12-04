@@ -28,16 +28,22 @@ import {
 import {
   AVAILABLE_LEAD_DAY_OPTIONS,
   BrowserNotificationSupport,
+  DailyIntakeSlot,
+  DEFAULT_SLOT_TIMES,
+  deleteDailyMedicationSchedule,
   diffDaysIso,
+  evaluateAndTriggerDailyIntakeAlarms,
   getBrowserNotificationPermission,
   getLocalIsoDate,
   getReminderPreferences,
+  listDailyMedicationSchedules,
   listRemindersForProfile,
   markAllDueRemindersRead,
   markReminderAsRead,
   NotificationMode,
   ReminderRecord,
   requestBrowserNotificationPermission,
+  saveDailyMedicationSchedule,
   saveReminderPreferences,
   syncAllRemindersForMedicines,
 } from './reminderService';
@@ -47,7 +53,20 @@ interface NotificationsViewProps {
   onRemindersUpdated: () => void;
 }
 
-const WEEKDAY_LABELS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+function slotLabelKey(slot: DailyIntakeSlot) {
+  if (slot === 'morning') return 'cabinet.slotMorning' as const;
+  if (slot === 'afternoon') return 'cabinet.slotAfternoon' as const;
+  if (slot === 'night') return 'cabinet.slotNight' as const;
+  return 'cabinet.slotCustom' as const;
+}
+
+function getLocalizedWeekdays(language: string): string[] {
+  const fmt = new Intl.DateTimeFormat(language, { weekday: 'short', timeZone: 'UTC' });
+  // Jan 4..10 2026 spans Sunday..Saturday cleanly
+  return Array.from({ length: 7 }, (_, i) =>
+    fmt.format(new Date(Date.UTC(2026, 0, 4 + i)))
+  );
+}
 
 function getMonthDays(year: number, monthIndex: number): (string | null)[] {
   const firstDayOfWeek = new Date(Date.UTC(year, monthIndex, 1)).getUTCDay();
@@ -97,6 +116,18 @@ export function NotificationsView({
       (a) => a.status !== 'cancelled' && a.status !== 'rejected'
     );
   }, [session, activeProfile, refreshTick]);
+
+  const dailySchedules = useMemo(() => {
+    if (!session || !activeProfile) return [];
+    void refreshTick;
+    return listDailyMedicationSchedules(session.userId, activeProfile.id);
+  }, [session, activeProfile, refreshTick]);
+
+  const [newDoseMed, setNewDoseMed] = useState('');
+  const [newDoseAmount, setNewDoseAmount] = useState('');
+  const [newDoseSlots, setNewDoseSlots] = useState<DailyIntakeSlot[]>(['morning', 'night']);
+  const [customTime, setCustomTime] = useState(DEFAULT_SLOT_TIMES.custom);
+  const [customSlotLabel, setCustomSlotLabel] = useState('');
 
   const eventsByDate = useMemo(() => {
     const map = new Map<
@@ -212,7 +243,8 @@ export function NotificationsView({
     const icsContent = buildRemindersIcsContent(
       reminders,
       prefs.includeMedicineNameInCalendar,
-      prefs.appointmentRemindersEnabled ? appointments : []
+      prefs.appointmentRemindersEnabled ? appointments : [],
+      dailySchedules
     );
     const blob = new Blob([icsContent], { type: 'text/calendar;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -376,8 +408,8 @@ export function NotificationsView({
         </div>
 
         <div className="mv-calendar-grid">
-          {WEEKDAY_LABELS.map((day) => (
-            <div key={day} className="mv-calendar-weekday">
+          {getLocalizedWeekdays(language).map((day, idx) => (
+            <div key={`wd-${idx}`} className="mv-calendar-weekday">
               {day}
             </div>
           ))}
@@ -412,7 +444,9 @@ export function NotificationsView({
 
         <div className="mv-card-tint mv-stack">
           <strong>{t('reminders.selectedDateTitle', { date: selectedDate })}</strong>
-          {selectedDateEvents.length === 0 && selectedDateAppointments.length === 0 ? (
+          {selectedDateEvents.length === 0 &&
+          selectedDateAppointments.length === 0 &&
+          dailySchedules.filter((s) => s.active).length === 0 ? (
             <p className="mv-help-text" style={{ marginBottom: 0 }}>
               {t('reminders.selectedDateEmpty')}
             </p>
@@ -429,6 +463,17 @@ export function NotificationsView({
                   {appt.clinicOrAddress ?? t('more.appointmentsTitle')})
                 </li>
               ))}
+              {dailySchedules
+                .filter((s) => s.active)
+                .map((sched) => (
+                  <li key={`cal-daily-${sched.id}`}>
+                    <strong>{sched.medicineName}</strong>
+                    {sched.dosage ? ` (${sched.dosage})` : ''} —{' '}
+                    {sched.slots
+                      .map((s) => `${t(slotLabelKey(s))} ${sched.slotTimes[s]}`)
+                      .join(', ')}
+                  </li>
+                ))}
             </ul>
           )}
         </div>
@@ -462,9 +507,175 @@ export function NotificationsView({
             icon={<Download size={18} />}
             label={t('reminders.exportIcsButton')}
             onClick={handleDownloadIcs}
-            disabled={reminders.length === 0 && appointments.length === 0}
+            disabled={
+              reminders.length === 0 &&
+              appointments.length === 0 &&
+              dailySchedules.length === 0
+            }
           />
         </div>
+      </section>
+
+      {/* Daily Morning / Afternoon / Night Medication Reminders & Offline Alarms */}
+      <section className="mv-card mv-stack" aria-labelledby="daily-intake-title">
+        <div>
+          <h3 id="daily-intake-title" className="mv-section-title">
+            {t('cabinet.dailyScheduleTitle')}
+          </h3>
+          <p className="mv-help-text" style={{ marginBottom: 0 }}>
+            {t('cabinet.dailyScheduleHelp')}
+          </p>
+        </div>
+
+        <form
+          className="mv-card-tint mv-stack"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!newDoseMed.trim() || newDoseSlots.length === 0) return;
+            saveDailyMedicationSchedule(session.userId, activeProfile.id, {
+              medicineName: newDoseMed,
+              dosage: newDoseAmount || undefined,
+              customLabel: newDoseSlots.includes('custom')
+                ? customSlotLabel || undefined
+                : undefined,
+              slots: newDoseSlots,
+              slotTimes: newDoseSlots.includes('custom') ? { custom: customTime } : undefined,
+              active: true,
+            });
+            evaluateAndTriggerDailyIntakeAlarms(session.userId, activeProfile.id);
+            setNewDoseMed('');
+            setNewDoseAmount('');
+            setCustomSlotLabel('');
+            setRefreshTick((n) => n + 1);
+            onRemindersUpdated();
+          }}
+        >
+          <div className="mv-filter-grid">
+            <div className="mv-field">
+              <label className="mv-label" htmlFor="cal-daily-med">
+                {t('cabinet.fieldName')}
+              </label>
+              <input
+                id="cal-daily-med"
+                className="mv-input"
+                type="text"
+                placeholder={t('cabinet.fieldNamePlaceholder')}
+                value={newDoseMed}
+                onChange={(e) => setNewDoseMed(e.target.value)}
+              />
+            </div>
+            <div className="mv-field">
+              <label className="mv-label" htmlFor="cal-daily-dosage">
+                {t('cabinet.dailyDosageLabel')}
+              </label>
+              <input
+                id="cal-daily-dosage"
+                className="mv-input"
+                type="text"
+                placeholder={t('cabinet.dailyDosagePlaceholder')}
+                value={newDoseAmount}
+                onChange={(e) => setNewDoseAmount(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="mv-button-group">
+            {(['morning', 'afternoon', 'night', 'custom'] as const).map((slot) => {
+              const active = newDoseSlots.includes(slot);
+              const labelKey = slotLabelKey(slot);
+              const displayTime = slot === 'custom' ? customTime : DEFAULT_SLOT_TIMES[slot];
+              return (
+                <AccessibleButton
+                  key={slot}
+                  variant={active ? 'primary' : 'default'}
+                  aria-pressed={active}
+                  label={`${t(labelKey)} (${displayTime})`}
+                  onClick={() =>
+                    setNewDoseSlots((prev) =>
+                      prev.includes(slot) ? prev.filter((s) => s !== slot) : [...prev, slot]
+                    )
+                  }
+                />
+              );
+            })}
+            <AccessibleButton
+              type="submit"
+              variant="primary"
+              label={t('reminders.addDailyAlarmButton')}
+            />
+          </div>
+
+          {newDoseSlots.includes('custom') ? (
+            <div className="mv-filter-grid">
+              <div className="mv-field">
+                <label className="mv-label" htmlFor="cal-custom-slot-time">
+                  {t('cabinet.customTimeLabel')}
+                </label>
+                <input
+                  id="cal-custom-slot-time"
+                  className="mv-input"
+                  type="time"
+                  value={customTime}
+                  onChange={(e) => setCustomTime(e.target.value)}
+                />
+              </div>
+              <div className="mv-field">
+                <label className="mv-label" htmlFor="cal-custom-slot-label">
+                  {t('cabinet.customSlotLabelInput')}
+                </label>
+                <input
+                  id="cal-custom-slot-label"
+                  className="mv-input"
+                  type="text"
+                  placeholder="e.g., Before Dinner"
+                  value={customSlotLabel}
+                  onChange={(e) => setCustomSlotLabel(e.target.value)}
+                />
+              </div>
+            </div>
+          ) : null}
+        </form>
+
+        {dailySchedules.length === 0 ? (
+          <p className="mv-help-text" style={{ marginBottom: 0 }}>
+            {t('reminders.dailyAlarmsEmpty')}
+          </p>
+        ) : (
+          <div className="mv-stack">
+            {dailySchedules.map((sched) => (
+              <div key={sched.id} className="mv-med-card">
+                <div className="mv-row">
+                  <div>
+                    <strong>
+                      {sched.medicineName}
+                      {sched.dosage ? ` — ${sched.dosage}` : ''}
+                    </strong>
+                    <div style={{ fontSize: '0.86rem', color: 'var(--mv-text-secondary)' }}>
+                      {sched.slots
+                        .map((s) => {
+                          const slotName =
+                            s === 'custom' && sched.customLabel
+                              ? sched.customLabel
+                              : t(slotLabelKey(s));
+                          return `${slotName} (${sched.slotTimes[s]})`;
+                        })
+                        .join(' • ')}
+                    </div>
+                  </div>
+                  <AccessibleButton
+                    className="mv-btn-danger"
+                    label={t('common.delete')}
+                    onClick={() => {
+                      deleteDailyMedicationSchedule(session.userId, activeProfile.id, sched.id);
+                      setRefreshTick((n) => n + 1);
+                      onRemindersUpdated();
+                    }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* Notification Modes (Enabled, Disabled, Silent) & Preferences */}

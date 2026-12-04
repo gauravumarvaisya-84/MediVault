@@ -22,6 +22,7 @@ import { useI18n } from '../../core/i18n/I18nProvider';
 import { useTheme } from '../../core/theme/ThemeProvider';
 import { AccessibleButton } from '../../shared/components/AccessibleButton';
 import { BrandLogo } from '../../shared/components/BrandLogo';
+import { TopBarProfileMenu } from '../../shared/components/TopBarProfileMenu';
 import { submitUserComplaint } from '../admin/adminService';
 import {
   AppointmentPrefill,
@@ -40,10 +41,20 @@ import { FamilyProfilesView } from '../family/FamilyProfilesView';
 import { NotificationsView } from '../reminders/NotificationsView';
 import {
   countUnreadAlerts,
+  DailyIntakeSlot,
   dispatchBrowserNotificationsIfPermitted,
+  evaluateAndTriggerDailyIntakeAlarms,
   getReminderPreferences,
   syncAllRemindersForMedicines,
+  TriggeredIntakeAlarm,
 } from '../reminders/reminderService';
+
+function slotLabelKey(slot: DailyIntakeSlot) {
+  if (slot === 'morning') return 'cabinet.slotMorning' as const;
+  if (slot === 'afternoon') return 'cabinet.slotAfternoon' as const;
+  if (slot === 'night') return 'cabinet.slotNight' as const;
+  return 'cabinet.slotCustom' as const;
+}
 import {
   listSoftDeletedReports,
   restoreSoftDeletedReportForProfile,
@@ -88,6 +99,7 @@ export function AppShell() {
   const [notificationMode, setNotificationMode] = useState(
     () => getReminderPreferences().notificationMode
   );
+  const [dueIntakeAlarms, setDueIntakeAlarms] = useState<TriggeredIntakeAlarm[]>([]);
 
   // Persistent 5-second soft-delete undo items
   const [undoTick, setUndoTick] = useState(0);
@@ -143,10 +155,25 @@ export function AppShell() {
         ? 0
         : countUnreadAlerts(session.userId, activeProfile.id)
     );
+    const intakeTriggered = evaluateAndTriggerDailyIntakeAlarms(
+      session.userId,
+      activeProfile.id
+    );
+    if (intakeTriggered.length > 0 && prefs.notificationMode !== 'disabled') {
+      setDueIntakeAlarms((prev) => {
+        const seen = new Set(prev.map((a) => `${a.scheduleId}:${a.slot}`));
+        const additions = intakeTriggered.filter(
+          (a) => !seen.has(`${a.scheduleId}:${a.slot}`)
+        );
+        return additions.length > 0 ? [...prev, ...additions] : prev;
+      });
+    }
   }, [session, activeProfile, t]);
 
   useEffect(() => {
     refreshAlerts();
+    const timer = window.setInterval(refreshAlerts, 30_000);
+    return () => window.clearInterval(timer);
   }, [refreshAlerts]);
 
   const softDeletedMeds =
@@ -178,7 +205,7 @@ export function AppShell() {
     setDiscoveryInitialQuery(params.query);
     setDiscoveryCategoryFilter(params.category);
     setDiscoveryRadiusMeters(params.radiusMeters);
-    setDiscoveryViewMode('list');
+    setDiscoveryViewMode(params.viewMode ?? 'list');
     setRoute('discover');
   }
 
@@ -277,16 +304,52 @@ export function AppShell() {
               aria-label={t('home.notificationsLabel')}
             >
               <Bell size={18} aria-hidden="true" />
-              <span>{t('home.notificationsLabel')}</span>
               {notificationMode !== 'disabled' && unreadAlertsCount > 0 && (
                 <span className="mv-bell-count">{unreadAlertsCount}</span>
               )}
             </button>
+
+            <TopBarProfileMenu
+              roleLabel={t('auth.roleUser')}
+              onOpenProfileSettings={() => setRoute('settings')}
+            />
           </div>
         </div>
       </header>
 
       <main className="mv-main-content">
+        {/* Offline Daily Medication Intake Alarm Banner */}
+        {dueIntakeAlarms.length > 0 && (
+          <div className="mv-alert-warning mv-stack" role="alert" aria-live="assertive">
+            {dueIntakeAlarms.map((alarm) => (
+              <div key={`${alarm.scheduleId}-${alarm.slot}`} className="mv-row">
+                <div>
+                  <strong>
+                    {t('reminders.intakeAlarmTitle', { medicine: alarm.medicineName })}
+                  </strong>
+                  <div style={{ fontSize: '0.88rem' }}>
+                    {t('reminders.intakeAlarmBody', {
+                      slot: t(slotLabelKey(alarm.slot)),
+                      time: alarm.scheduledTime,
+                      dosage: alarm.dosage || '—',
+                    })}
+                  </div>
+                </div>
+                <AccessibleButton
+                  label={t('common.cancel')}
+                  onClick={() =>
+                    setDueIntakeAlarms((prev) =>
+                      prev.filter(
+                        (a) => !(a.scheduleId === alarm.scheduleId && a.slot === alarm.slot)
+                      )
+                    )
+                  }
+                />
+              </div>
+            ))}
+          </div>
+        )}
+
         {/* Global 5-second Soft-Delete Undo Banner (survives navigation & reload) */}
         {hasPendingUndo && (
           <div className="mv-card mv-stack" role="status" aria-live="polite">
@@ -338,6 +401,7 @@ export function AppShell() {
             initialCategoryFilter={discoveryCategoryFilter}
             initialRadiusMeters={discoveryRadiusMeters}
             initialViewMode={discoveryViewMode}
+            onScheduleAddedFromChat={refreshAlerts}
             onTrackVisit={(listing) => {
               setAppointmentPrefill({
                 providerName: listing.name,
@@ -458,7 +522,7 @@ export function AppShell() {
             <section className="mv-card mv-stack">
               <div className="mv-brand">
                 <Settings size={20} aria-hidden="true" />
-                <strong>{t('nav.settings')} & Profile</strong>
+                <strong>{t('more.settingsProfileTitle')}</strong>
               </div>
               <div>
                 <AccessibleButton
@@ -472,14 +536,14 @@ export function AppShell() {
 
             {/* Feedback / Complaint Form (routed to Owner Admin Dashboard) */}
             <section className="mv-card mv-stack" aria-labelledby="more-complaint-title">
-              <strong id="more-complaint-title">Report an App Issue or Provider Complaint</strong>
+              <strong id="more-complaint-title">{t('more.complaintTitle')}</strong>
               {complaintSaved && (
-                <div className="mv-badge">Feedback recorded for owner review.</div>
+                <div className="mv-badge">{t('more.complaintSaved')}</div>
               )}
               <form className="mv-stack" onSubmit={handleComplaintSubmit}>
                 <div className="mv-field">
                   <label className="mv-label" htmlFor="complaint-subject">
-                    Subject
+                    {t('more.complaintSubject')}
                   </label>
                   <input
                     id="complaint-subject"
@@ -492,7 +556,7 @@ export function AppShell() {
                 </div>
                 <div className="mv-field">
                   <label className="mv-label" htmlFor="complaint-details">
-                    Details
+                    {t('more.complaintDetails')}
                   </label>
                   <textarea
                     id="complaint-details"
@@ -503,7 +567,7 @@ export function AppShell() {
                   />
                 </div>
                 <div>
-                  <AccessibleButton type="submit" label="Send Report" />
+                  <AccessibleButton type="submit" label={t('more.complaintSubmit')} />
                 </div>
               </form>
             </section>

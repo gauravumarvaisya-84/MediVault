@@ -1,10 +1,16 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Calendar,
   CalendarCheck,
   CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
   FilePlus2,
   FileText,
   LogOut,
+  MessageSquare,
   Moon,
   Plus,
   ShieldCheck,
@@ -17,11 +23,15 @@ import { useI18n } from '../../core/i18n/I18nProvider';
 import { useTheme } from '../../core/theme/ThemeProvider';
 import { AccessibleButton } from '../../shared/components/AccessibleButton';
 import { BrandLogo } from '../../shared/components/BrandLogo';
+import { TopBarProfileMenu } from '../../shared/components/TopBarProfileMenu';
 import {
   listAppointmentsForProvider,
   updateAppointmentByProvider,
 } from '../appointments/appointmentService';
 import { useAuth } from '../auth/AuthContext';
+import { listChatThreadsForProvider } from '../chat/chatService';
+import { ProviderChatPanel } from '../chat/ProviderChatPanel';
+import { getLocalIsoDate } from '../reminders/reminderService';
 import { SettingsView } from '../settings/SettingsView';
 import {
   ABDM_HPR_SEARCH_URL,
@@ -33,12 +43,31 @@ import {
   listSharedReportsForDoctor,
   normalizeDoctorStatus,
   removeDoctorLeaveDate,
+  removeDoctorManualSlot,
   toggleDoctorDocumentVisibility,
   updateDoctorWorkspaceProfile,
+  upsertDoctorManualSlot,
 } from './doctorService';
 
+type DoctorTab = 'overview' | 'appointments' | 'calendar' | 'shared' | 'chat' | 'clinic';
+
+function getMonthDays(year: number, monthIndex: number): (string | null)[] {
+  const firstDayOfWeek = new Date(Date.UTC(year, monthIndex, 1)).getUTCDay();
+  const daysInMonth = new Date(Date.UTC(year, monthIndex + 1, 0)).getUTCDate();
+  const cells: (string | null)[] = [];
+  for (let i = 0; i < firstDayOfWeek; i += 1) {
+    cells.push(null);
+  }
+  for (let day = 1; day <= daysInMonth; day += 1) {
+    cells.push(
+      `${year}-${String(monthIndex + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+    );
+  }
+  return cells;
+}
+
 export function DoctorDashboard() {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const { resolvedTheme, toggleLightDark } = useTheme();
   const { session, signOut } = useAuth();
 
@@ -48,6 +77,11 @@ export function DoctorDashboard() {
     void refreshTick;
     return getDoctorByOwnerUserId(session.userId);
   }, [session, refreshTick]);
+
+  const [activeTab, setActiveTab] = useState<DoctorTab>('overview');
+  const [expandedOverviewDrawer, setExpandedOverviewDrawer] = useState<
+    'calendar' | 'shared' | 'chat' | 'clinic' | null
+  >(null);
 
   const [specialty, setSpecialty] = useState(doctor?.specialty ?? '');
   const [clinicName, setClinicName] = useState(doctor?.clinicName ?? '');
@@ -69,6 +103,17 @@ export function DoctorDashboard() {
   const [formError, setFormError] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
 
+  // Doctor calendar & manual slot state
+  const todayIso = getLocalIsoDate();
+  const [calendarMonth, setCalendarMonth] = useState(() => ({
+    year: Number(todayIso.slice(0, 4)),
+    monthIndex: Number(todayIso.slice(5, 7)) - 1,
+  }));
+  const [selectedCalDate, setSelectedCalDate] = useState(todayIso);
+  const [slotTimeInput, setSlotTimeInput] = useState('10:30');
+  const [slotStatusInput, setSlotStatusInput] = useState<'available' | 'blocked'>('available');
+  const [slotNoteInput, setSlotNoteInput] = useState('');
+
   const appointments = useMemo(() => {
     if (!doctor) return [];
     void refreshTick;
@@ -81,12 +126,45 @@ export function DoctorDashboard() {
     return listSharedReportsForDoctor(doctor);
   }, [doctor, refreshTick]);
 
+  const chatThreads = useMemo(() => {
+    if (!doctor) return [];
+    void refreshTick;
+    return listChatThreadsForProvider(doctor.id);
+  }, [doctor, refreshTick]);
+
   if (!session || session.role !== 'doctor' || !doctor) {
     return null;
   }
 
   const status = normalizeDoctorStatus(doctor.verificationStatus);
   const verified = isDoctorCredentialVerified(status);
+
+  const pendingAppointments = appointments.filter((a) => a.status === 'requested');
+  const nextAppointment =
+    appointments.find((a) => a.status === 'requested' || a.status === 'confirmed') ?? null;
+  const manualSlots = doctor.manualSlots ?? [];
+  const slotsForSelectedDate = manualSlots.filter((s) => s.date === selectedCalDate);
+  const apptsForSelectedDate = appointments.filter((a) => a.appointmentDate === selectedCalDate);
+
+  const monthCells = getMonthDays(calendarMonth.year, calendarMonth.monthIndex);
+  const monthHeader = new Intl.DateTimeFormat(language, {
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).format(new Date(Date.UTC(calendarMonth.year, calendarMonth.monthIndex, 1)));
+
+  const weekdayLabels = Array.from({ length: 7 }, (_, i) =>
+    new Intl.DateTimeFormat(language, { weekday: 'short', timeZone: 'UTC' }).format(
+      new Date(Date.UTC(2026, 0, 4 + i))
+    )
+  );
+
+  function shiftMonth(delta: number) {
+    setCalendarMonth((prev) => {
+      const next = new Date(Date.UTC(prev.year, prev.monthIndex + delta, 1));
+      return { year: next.getUTCFullYear(), monthIndex: next.getUTCMonth() };
+    });
+  }
 
   function getStatusLabel() {
     switch (status) {
@@ -162,16 +240,38 @@ export function DoctorDashboard() {
     reader.readAsDataURL(file);
   }
 
-  function handleAddLeave() {
+  function handleAddLeave(dateOverride?: string) {
     if (!session) return;
     setFormError(null);
     try {
-      addDoctorLeaveDate(session.userId, leaveDateInput);
-      setLeaveDateInput('');
+      addDoctorLeaveDate(session.userId, dateOverride ?? leaveDateInput);
+      if (!dateOverride) setLeaveDateInput('');
       setRefreshTick((n) => n + 1);
     } catch (error) {
       if (error instanceof DoctorWorkspaceError && error.code === 'INVALID_LEAVE_DATE') {
         setFormError(t('doctor.errorInvalidLeave'));
+        return;
+      }
+      setFormError(t('error.message'));
+    }
+  }
+
+  function handleSaveManualSlot(event: React.FormEvent) {
+    event.preventDefault();
+    if (!session) return;
+    setFormError(null);
+    try {
+      upsertDoctorManualSlot(session.userId, {
+        date: selectedCalDate,
+        time: slotTimeInput,
+        status: slotStatusInput,
+        note: slotNoteInput,
+      });
+      setSlotNoteInput('');
+      setRefreshTick((n) => n + 1);
+    } catch (error) {
+      if (error instanceof DoctorWorkspaceError && error.code === 'INVALID_TIME_WINDOW') {
+        setFormError(t('doctor.errorInvalidWindow'));
         return;
       }
       setFormError(t('error.message'));
@@ -192,6 +292,632 @@ export function DoctorDashboard() {
     : status === 'rejected'
       ? 'mv-badge mv-badge-danger'
       : 'mv-badge mv-badge-warning';
+
+  const tabs: { id: DoctorTab; label: string; icon: React.ReactNode }[] = [
+    { id: 'overview', label: t('doctor.tabOverview'), icon: <Stethoscope size={16} /> },
+    {
+      id: 'appointments',
+      label: `${t('doctor.tabAppointments')} (${appointments.length})`,
+      icon: <CalendarCheck size={16} />,
+    },
+    { id: 'calendar', label: t('doctor.tabCalendar'), icon: <Calendar size={16} /> },
+    {
+      id: 'shared',
+      label: `${t('doctor.tabShared')} (${sharedReports.length})`,
+      icon: <FileText size={16} />,
+    },
+    {
+      id: 'chat',
+      label: `${t('doctor.tabChat')} (${chatThreads.length})`,
+      icon: <MessageSquare size={16} />,
+    },
+    { id: 'clinic', label: t('doctor.tabClinic'), icon: <ShieldCheck size={16} /> },
+  ];
+
+  function renderAppointmentsSection() {
+    return (
+      <section className="mv-card mv-stack" aria-labelledby="doc-appts-title">
+        <h2 id="doc-appts-title" className="mv-section-title">
+          <span className="mv-brand">
+            <CalendarCheck size={20} aria-hidden="true" />
+            <span>{t('doctor.appointmentsTitle')}</span>
+          </span>
+        </h2>
+
+        {appointments.length === 0 ? (
+          <p className="mv-help-text" style={{ marginBottom: 0 }}>
+            {t('doctor.appointmentsEmpty')}
+          </p>
+        ) : (
+          <div className="mv-stack">
+            {appointments.map((appt) => (
+              <article key={appt.id} className="mv-med-card">
+                <div className="mv-row">
+                  <div>
+                    <strong>
+                      {appt.appointmentDate} • {appt.appointmentTime}
+                    </strong>
+                    <div style={{ fontSize: '0.88rem', color: 'var(--mv-text-secondary)' }}>
+                      {appt.notes || appt.clinicOrAddress || appt.id}
+                    </div>
+                  </div>
+                  <span className="mv-badge">{appt.status}</span>
+                </div>
+
+                {appt.status === 'requested' && (
+                  <div className="mv-button-group">
+                    <AccessibleButton
+                      variant="primary"
+                      icon={<CheckCircle2 size={18} />}
+                      label={t('doctor.confirmButton')}
+                      onClick={() => handleAppointmentAction(appt.id, 'confirmed')}
+                    />
+                    <AccessibleButton
+                      className="mv-btn-danger"
+                      icon={<XCircle size={18} />}
+                      label={t('doctor.rejectButton')}
+                      onClick={() => handleAppointmentAction(appt.id, 'rejected')}
+                    />
+                  </div>
+                )}
+
+                {appt.status === 'confirmed' && (
+                  <div className="mv-button-group">
+                    <AccessibleButton
+                      variant="primary"
+                      icon={<CheckCircle2 size={18} />}
+                      label={t('appointments.markCompleted')}
+                      onClick={() => handleAppointmentAction(appt.id, 'completed')}
+                    />
+                  </div>
+                )}
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+    );
+  }
+
+  function renderCalendarSection() {
+    if (!doctor || !session) return null;
+    const isLeaveDay = doctor.leaveDates.includes(selectedCalDate);
+
+    return (
+      <section className="mv-card mv-stack" aria-labelledby="doc-calendar-title">
+        <div className="mv-row">
+          <h2 id="doc-calendar-title" className="mv-section-title" style={{ marginBottom: 0 }}>
+            <span className="mv-brand">
+              <Calendar size={20} aria-hidden="true" />
+              <span>{t('doctor.calendarManualTitle')}</span>
+            </span>
+          </h2>
+          <span className="mv-badge">
+            <Clock size={14} aria-hidden="true" />
+            <span>
+              {doctor.workingHours.startTime} – {doctor.workingHours.endTime}
+            </span>
+          </span>
+        </div>
+
+        <div className="mv-row">
+          <AccessibleButton
+            icon={<ChevronLeft size={18} />}
+            label={t('reminders.prevMonth')}
+            onClick={() => shiftMonth(-1)}
+          />
+          <strong>{monthHeader}</strong>
+          <AccessibleButton
+            icon={<ChevronRight size={18} />}
+            label={t('reminders.nextMonth')}
+            onClick={() => shiftMonth(1)}
+          />
+        </div>
+
+        <div className="mv-calendar-grid">
+          {weekdayLabels.map((day, idx) => (
+            <div key={`doc-wd-${idx}`} className="mv-calendar-weekday">
+              {day}
+            </div>
+          ))}
+          {monthCells.map((isoDate, idx) => {
+            if (!isoDate) return <div key={`doc-empty-${idx}`} />;
+            const dayNumber = Number(isoDate.slice(8, 10));
+            const hasActivity =
+              appointments.some((a) => a.appointmentDate === isoDate) ||
+              manualSlots.some((s) => s.date === isoDate) ||
+              doctor.leaveDates.includes(isoDate);
+            const isSelected = isoDate === selectedCalDate;
+            return (
+              <button
+                key={isoDate}
+                type="button"
+                className={`mv-calendar-day ${
+                  isSelected
+                    ? 'mv-calendar-day-selected'
+                    : hasActivity
+                      ? 'mv-calendar-day-has-event'
+                      : ''
+                }`}
+                aria-label={isoDate}
+                aria-pressed={isSelected}
+                onClick={() => setSelectedCalDate(isoDate)}
+              >
+                <span>{dayNumber}</span>
+                {hasActivity ? <span className="mv-calendar-dot" aria-hidden="true" /> : null}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="mv-card-tint mv-stack">
+          <div className="mv-row">
+            <strong>{t('reminders.selectedDateTitle', { date: selectedCalDate })}</strong>
+            {isLeaveDay ? (
+              <AccessibleButton
+                icon={<Trash2 size={16} />}
+                label={`Leave: ${selectedCalDate}`}
+                onClick={() => {
+                  removeDoctorLeaveDate(session.userId, selectedCalDate);
+                  setRefreshTick((n) => n + 1);
+                }}
+              />
+            ) : (
+              <AccessibleButton
+                icon={<Plus size={16} />}
+                label={`${t('doctor.addLeaveButton')} (${selectedCalDate})`}
+                onClick={() => handleAddLeave(selectedCalDate)}
+              />
+            )}
+          </div>
+
+          {apptsForSelectedDate.length > 0 && (
+            <div className="mv-stack">
+              {apptsForSelectedDate.map((appt) => (
+                <div key={appt.id} className="mv-med-card mv-row">
+                  <span>
+                    <strong>{appt.appointmentTime}</strong> — {appt.notes || appt.id}
+                  </span>
+                  <span className="mv-badge">{appt.status}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <form className="mv-stack" onSubmit={handleSaveManualSlot}>
+            <div className="mv-filter-grid">
+              <div className="mv-field">
+                <label className="mv-label" htmlFor="doc-manual-slot-time">
+                  {t('doctor.calendarSlotTimeLabel')}
+                </label>
+                <input
+                  id="doc-manual-slot-time"
+                  className="mv-input"
+                  type="time"
+                  value={slotTimeInput}
+                  onChange={(e) => setSlotTimeInput(e.target.value)}
+                />
+              </div>
+              <div className="mv-field">
+                <label className="mv-label" htmlFor="doc-manual-slot-status">
+                  {t('doctor.calendarSlotStatusLabel')}
+                </label>
+                <select
+                  id="doc-manual-slot-status"
+                  className="mv-select"
+                  value={slotStatusInput}
+                  onChange={(e) => setSlotStatusInput(e.target.value as 'available' | 'blocked')}
+                >
+                  <option value="available">{t('doctor.slotAvailable')}</option>
+                  <option value="blocked">{t('doctor.slotBlocked')}</option>
+                </select>
+              </div>
+              <div className="mv-field">
+                <label className="mv-label" htmlFor="doc-manual-slot-note">
+                  {t('cabinet.fieldNotes')}
+                </label>
+                <input
+                  id="doc-manual-slot-note"
+                  className="mv-input"
+                  type="text"
+                  placeholder="e.g., Follow-up slot"
+                  value={slotNoteInput}
+                  onChange={(e) => setSlotNoteInput(e.target.value)}
+                />
+              </div>
+            </div>
+            <div>
+              <AccessibleButton
+                type="submit"
+                variant="primary"
+                icon={<Plus size={18} />}
+                label={t('doctor.calendarAddSlotButton')}
+              />
+            </div>
+          </form>
+
+          {slotsForSelectedDate.length === 0 ? (
+            <p className="mv-help-text" style={{ marginBottom: 0 }}>
+              {t('doctor.calendarSlotsEmpty')}
+            </p>
+          ) : (
+            <div className="mv-stack">
+              {slotsForSelectedDate.map((slot) => (
+                <div key={slot.id} className="mv-med-card mv-row">
+                  <div>
+                    <strong>{slot.time}</strong>
+                    {slot.note ? ` — ${slot.note}` : ''}
+                    <div>
+                      <span
+                        className={`mv-badge ${
+                          slot.status === 'blocked' ? 'mv-badge-danger' : ''
+                        }`}
+                      >
+                        {slot.status === 'blocked'
+                          ? t('doctor.slotBlocked')
+                          : t('doctor.slotAvailable')}
+                      </span>
+                    </div>
+                  </div>
+                  <AccessibleButton
+                    className="mv-btn-danger"
+                    icon={<Trash2 size={16} />}
+                    label={t('common.delete')}
+                    onClick={() => {
+                      removeDoctorManualSlot(session.userId, slot.id);
+                      setRefreshTick((n) => n + 1);
+                    }}
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
+    );
+  }
+
+  function renderSharedSection() {
+    return (
+      <section className="mv-card mv-stack" aria-labelledby="doc-shared-title">
+        <div>
+          <h2 id="doc-shared-title" className="mv-section-title">
+            <span className="mv-brand">
+              <FileText size={20} aria-hidden="true" />
+              <span>{t('doctor.sharedReportsTitle')}</span>
+            </span>
+          </h2>
+          <p className="mv-help-text" style={{ marginBottom: 0 }}>
+            {t('doctor.sharedReportsHelp')}
+          </p>
+        </div>
+
+        {sharedReports.length === 0 ? (
+          <p className="mv-help-text" style={{ marginBottom: 0 }}>
+            {t('doctor.sharedReportsEmpty')}
+          </p>
+        ) : (
+          <div className="mv-stack">
+            {sharedReports.map((rep) => (
+              <article key={rep.reportId} className="mv-med-card">
+                <strong>{rep.title}</strong>
+                <div style={{ fontSize: '0.88rem', color: 'var(--mv-text-secondary)' }}>
+                  {rep.reportDate} • {rep.fileName}
+                  {rep.expiresAt ? ` • Expires ${rep.expiresAt}` : ''}
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+    );
+  }
+
+  function renderChatSection() {
+    if (!doctor) return null;
+    return (
+      <section className="mv-card mv-stack" aria-labelledby="doc-chats-title">
+        <div>
+          <h2 id="doc-chats-title" className="mv-section-title">
+            <span className="mv-brand">
+              <MessageSquare size={20} aria-hidden="true" />
+              <span>{t('chat.doctorInboxTitle')}</span>
+            </span>
+          </h2>
+          <p className="mv-help-text" style={{ marginBottom: 0 }}>
+            {t('chat.doctorInboxHelp')}
+          </p>
+        </div>
+        {chatThreads.length === 0 ? (
+          <p className="mv-help-text" style={{ marginBottom: 0 }}>
+            {t('chat.doctorInboxEmpty')}
+          </p>
+        ) : (
+          <div className="mv-stack">
+            {chatThreads.map((thread) => (
+              <ProviderChatPanel
+                key={`${thread.ownerUserId}-${thread.profileId}`}
+                ownerUserId={thread.ownerUserId}
+                profileId={thread.profileId}
+                providerId={doctor.id}
+                providerName={doctor.fullName}
+                providerEmail={doctor.email}
+                clinicOrAddress={doctor.clinicName}
+                phone={doctor.clinicContact}
+                viewerRole="provider"
+                viewerDisplayName={doctor.fullName}
+                onCalendarUpdated={() => setRefreshTick((n) => n + 1)}
+              />
+            ))}
+          </div>
+        )}
+      </section>
+    );
+  }
+
+  function renderClinicSection() {
+    if (!doctor || !session) return null;
+    return (
+      <section className="mv-card mv-stack" aria-labelledby="doc-cred-title">
+        <h2 id="doc-cred-title" className="mv-section-title">
+          {t('doctor.credentialsTitle')}
+        </h2>
+
+        {formError ? (
+          <div className="mv-alert-error" role="alert">
+            {formError}
+          </div>
+        ) : null}
+
+        <form className="mv-stack" onSubmit={handleSaveDoctorProfile}>
+          <div className="mv-filter-grid">
+            <div className="mv-field">
+              <label className="mv-label" htmlFor="doc-specialty">
+                {t('doctor.fieldSpecialty')}
+              </label>
+              <input
+                id="doc-specialty"
+                className="mv-input"
+                type="text"
+                value={specialty}
+                onChange={(e) => setSpecialty(e.target.value)}
+              />
+            </div>
+            <div className="mv-field">
+              <label className="mv-label" htmlFor="doc-clinic">
+                {t('doctor.fieldClinicName')}
+              </label>
+              <input
+                id="doc-clinic"
+                className="mv-input"
+                type="text"
+                value={clinicName}
+                onChange={(e) => setClinicName(e.target.value)}
+              />
+            </div>
+            <div className="mv-field">
+              <label className="mv-label" htmlFor="doc-city">
+                {t('doctor.fieldCity')}
+              </label>
+              <input
+                id="doc-city"
+                className="mv-input"
+                type="text"
+                value={city}
+                onChange={(e) => setCity(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="mv-filter-grid">
+            <div className="mv-field">
+              <label className="mv-label" htmlFor="doc-address">
+                Clinic Address
+              </label>
+              <input
+                id="doc-address"
+                className="mv-input"
+                type="text"
+                value={clinicAddress}
+                onChange={(e) => setClinicAddress(e.target.value)}
+              />
+            </div>
+            <div className="mv-field">
+              <label className="mv-label" htmlFor="doc-phone">
+                Clinic Phone
+              </label>
+              <input
+                id="doc-phone"
+                className="mv-input"
+                type="tel"
+                value={clinicContact}
+                onChange={(e) => setClinicContact(e.target.value)}
+              />
+            </div>
+            <div className="mv-field">
+              <label className="mv-label" htmlFor="doc-fee">
+                Consultation Fee (info only)
+              </label>
+              <input
+                id="doc-fee"
+                className="mv-input"
+                type="text"
+                value={consultationFee}
+                onChange={(e) => setConsultationFee(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="mv-filter-grid">
+            <div className="mv-field">
+              <label className="mv-label" htmlFor="doc-reg">
+                {t('doctor.fieldRegNumber')}
+              </label>
+              <input
+                id="doc-reg"
+                className="mv-input"
+                type="text"
+                value={registrationNumber}
+                onChange={(e) => setRegistrationNumber(e.target.value)}
+              />
+            </div>
+            <div className="mv-field">
+              <label className="mv-label" htmlFor="doc-council">
+                Registration Council
+              </label>
+              <input
+                id="doc-council"
+                className="mv-input"
+                type="text"
+                value={registrationCouncil}
+                onChange={(e) => setRegistrationCouncil(e.target.value)}
+              />
+            </div>
+            <div className="mv-field">
+              <label className="mv-label" htmlFor="doc-qual">
+                {t('doctor.fieldQualification')}
+              </label>
+              <input
+                id="doc-qual"
+                className="mv-input"
+                type="text"
+                value={qualification}
+                onChange={(e) => setQualification(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="mv-filter-grid">
+            <div className="mv-field">
+              <label className="mv-label" htmlFor="doc-start">
+                {t('doctor.fieldStartTime')}
+              </label>
+              <input
+                id="doc-start"
+                className="mv-input"
+                type="time"
+                value={startTime}
+                onChange={(e) => setStartTime(e.target.value)}
+              />
+            </div>
+            <div className="mv-field">
+              <label className="mv-label" htmlFor="doc-end">
+                {t('doctor.fieldEndTime')}
+              </label>
+              <input
+                id="doc-end"
+                className="mv-input"
+                type="time"
+                value={endTime}
+                onChange={(e) => setEndTime(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div>
+            <AccessibleButton
+              type="submit"
+              variant="primary"
+              label={t('doctor.saveProfileButton')}
+            />
+          </div>
+        </form>
+
+        <hr className="mv-divider" />
+
+        <div className="mv-stack">
+          <strong>{t('doctor.documentsTitle')}</strong>
+          <p className="mv-help-text" style={{ marginBottom: 0 }}>
+            {t('doctor.documentsPrivacyNote')}
+          </p>
+          <div className="mv-filter-grid">
+            <input
+              id="doc-cert-title-input"
+              name="doc-cert-title-input"
+              aria-label="Certificate title"
+              className="mv-input"
+              type="text"
+              placeholder="Certificate title (e.g., MBBS Degree)"
+              value={certTitle}
+              onChange={(e) => setCertTitle(e.target.value)}
+            />
+            <label className="mv-btn" style={{ cursor: 'pointer' }}>
+              <FilePlus2 size={18} aria-hidden="true" />
+              <span>{t('doctor.addDocumentButton')}</span>
+              <input
+                id="doc-cert-file-input"
+                name="doc-cert-file-input"
+                type="file"
+                accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+                style={{ display: 'none' }}
+                onChange={handleCertificateUpload}
+              />
+            </label>
+          </div>
+          {doctor.documents.map((doc) => (
+            <div key={doc.id} className="mv-med-card">
+              <div className="mv-row">
+                <strong>
+                  {doc.title} ({doc.fileName})
+                </strong>
+                <span className="mv-badge mv-badge-muted">{doc.reviewStatus}</span>
+              </div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <input
+                  id={`doc-vis-${doc.id}`}
+                  name={`doc-vis-${doc.id}`}
+                  type="checkbox"
+                  checked={doc.isPublic}
+                  onChange={(e) => {
+                    toggleDoctorDocumentVisibility(session.userId, doc.id, e.target.checked);
+                    setRefreshTick((n) => n + 1);
+                  }}
+                />
+                <span>{t('doctor.documentPublicLabel')}</span>
+              </label>
+            </div>
+          ))}
+        </div>
+
+        <hr className="mv-divider" />
+
+        <div className="mv-stack">
+          <strong>{t('doctor.leaveTitle')}</strong>
+          <div className="mv-row">
+            <input
+              id="doc-leave-date"
+              name="doc-leave-date"
+              aria-label={t('doctor.leaveTitle')}
+              className="mv-input"
+              type="date"
+              value={leaveDateInput}
+              onChange={(e) => setLeaveDateInput(e.target.value)}
+            />
+            <AccessibleButton
+              icon={<Plus size={18} />}
+              label={t('doctor.addLeaveButton')}
+              onClick={() => handleAddLeave()}
+            />
+          </div>
+          {doctor.leaveDates.length > 0 && (
+            <div className="mv-tag-row">
+              {doctor.leaveDates.map((d) => (
+                <AccessibleButton
+                  key={d}
+                  icon={<Trash2 size={16} />}
+                  label={d}
+                  onClick={() => {
+                    removeDoctorLeaveDate(session.userId, d);
+                    setRefreshTick((n) => n + 1);
+                  }}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
+    );
+  }
 
   return (
     <div className="mv-app-shell" style={{ paddingBottom: '2rem' }}>
@@ -228,6 +954,23 @@ export function DoctorDashboard() {
               label={t('auth.signOut')}
               onClick={signOut}
             />
+            <TopBarProfileMenu
+              roleLabel={t('doctor.portalBadge')}
+              photoDataUrl={doctor.photoDataUrl}
+              extraDetails={[
+                ...(doctor.specialty ? [{ label: t('doctor.fieldSpecialty'), value: doctor.specialty }] : []),
+                ...(doctor.clinicName ? [{ label: t('doctor.fieldClinicName'), value: doctor.clinicName }] : []),
+                ...(doctor.city ? [{ label: t('doctor.fieldCity'), value: doctor.city }] : []),
+                ...(doctor.registrationNumber
+                  ? [{ label: t('doctor.fieldRegNumber'), value: doctor.registrationNumber }]
+                  : []),
+                { label: 'Verification', value: getStatusLabel() },
+              ]}
+              onOpenProfileSettings={() => {
+                setActiveTab('clinic');
+                setShowSettings(true);
+              }}
+            />
           </div>
         </div>
       </header>
@@ -239,14 +982,24 @@ export function DoctorDashboard() {
               <Stethoscope size={20} aria-hidden="true" />
               <strong>{t('doctor.portalBadge')}</strong>
             </span>
-            <span className={statusBadgeClass}>
-              <ShieldCheck size={15} aria-hidden="true" />
-              <span>{getStatusLabel()}</span>
-            </span>
+            <div className="mv-tag-row">
+              <span className={statusBadgeClass}>
+                <ShieldCheck size={15} aria-hidden="true" />
+                <span>{getStatusLabel()}</span>
+              </span>
+              <a
+                href={ABDM_HPR_SEARCH_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mv-abdm-tick"
+                title={t('discovery.checkOnAbdm')}
+                aria-label={t('discovery.checkOnAbdm')}
+              >
+                <CheckCircle2 size={13} aria-hidden="true" />
+                <span>ABDM</span>
+              </a>
+            </div>
           </div>
-          <p className="mv-help-text" style={{ marginBottom: 0 }}>
-            {t('doctor.dbNote')}
-          </p>
           {!verified && (
             <div className="mv-alert-warning" role="status">
               {t('doctor.verifyNotice')}
@@ -257,372 +1010,132 @@ export function DoctorDashboard() {
               Review note: {doctor.reviewNote}
             </p>
           ) : null}
-          <div>
-            <a
-              href={ABDM_HPR_SEARCH_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="mv-btn"
-              style={{ textDecoration: 'none' }}
-            >
-              <ShieldCheck size={16} aria-hidden="true" />
-              <span>{t('discovery.checkOnAbdm')}</span>
-            </a>
-          </div>
         </section>
 
-        <section className="mv-card mv-stack" aria-labelledby="doc-cred-title">
-          <h2 id="doc-cred-title" className="mv-section-title">
-            {t('doctor.credentialsTitle')}
-          </h2>
+        <div className="mv-button-group" role="tablist" aria-label={t('doctor.portalBadge')}>
+          {tabs.map((tab) => (
+            <AccessibleButton
+              key={tab.id}
+              icon={tab.icon}
+              label={tab.label}
+              variant={activeTab === tab.id ? 'primary' : 'default'}
+              aria-pressed={activeTab === tab.id}
+              onClick={() => setActiveTab(tab.id)}
+            />
+          ))}
+        </div>
 
-          {formError ? (
-            <div className="mv-alert-error" role="alert">
-              {formError}
-            </div>
-          ) : null}
-
-          <form className="mv-stack" onSubmit={handleSaveDoctorProfile}>
-            <div className="mv-filter-grid">
-              <div className="mv-field">
-                <label className="mv-label" htmlFor="doc-specialty">
-                  {t('doctor.fieldSpecialty')}
-                </label>
-                <input
-                  id="doc-specialty"
-                  className="mv-input"
-                  type="text"
-                  value={specialty}
-                  onChange={(e) => setSpecialty(e.target.value)}
-                />
-              </div>
-              <div className="mv-field">
-                <label className="mv-label" htmlFor="doc-clinic">
-                  {t('doctor.fieldClinicName')}
-                </label>
-                <input
-                  id="doc-clinic"
-                  className="mv-input"
-                  type="text"
-                  value={clinicName}
-                  onChange={(e) => setClinicName(e.target.value)}
-                />
-              </div>
-              <div className="mv-field">
-                <label className="mv-label" htmlFor="doc-city">
-                  {t('doctor.fieldCity')}
-                </label>
-                <input
-                  id="doc-city"
-                  className="mv-input"
-                  type="text"
-                  value={city}
-                  onChange={(e) => setCity(e.target.value)}
-                />
-              </div>
-            </div>
-
-            <div className="mv-filter-grid">
-              <div className="mv-field">
-                <label className="mv-label" htmlFor="doc-address">
-                  Clinic Address
-                </label>
-                <input
-                  id="doc-address"
-                  className="mv-input"
-                  type="text"
-                  value={clinicAddress}
-                  onChange={(e) => setClinicAddress(e.target.value)}
-                />
-              </div>
-              <div className="mv-field">
-                <label className="mv-label" htmlFor="doc-phone">
-                  Clinic Phone
-                </label>
-                <input
-                  id="doc-phone"
-                  className="mv-input"
-                  type="tel"
-                  value={clinicContact}
-                  onChange={(e) => setClinicContact(e.target.value)}
-                />
-              </div>
-              <div className="mv-field">
-                <label className="mv-label" htmlFor="doc-fee">
-                  Consultation Fee (info only)
-                </label>
-                <input
-                  id="doc-fee"
-                  className="mv-input"
-                  type="text"
-                  value={consultationFee}
-                  onChange={(e) => setConsultationFee(e.target.value)}
-                />
-              </div>
-            </div>
-
-            <div className="mv-filter-grid">
-              <div className="mv-field">
-                <label className="mv-label" htmlFor="doc-reg">
-                  {t('doctor.fieldRegNumber')}
-                </label>
-                <input
-                  id="doc-reg"
-                  className="mv-input"
-                  type="text"
-                  value={registrationNumber}
-                  onChange={(e) => setRegistrationNumber(e.target.value)}
-                />
-              </div>
-              <div className="mv-field">
-                <label className="mv-label" htmlFor="doc-council">
-                  Registration Council
-                </label>
-                <input
-                  id="doc-council"
-                  className="mv-input"
-                  type="text"
-                  value={registrationCouncil}
-                  onChange={(e) => setRegistrationCouncil(e.target.value)}
-                />
-              </div>
-              <div className="mv-field">
-                <label className="mv-label" htmlFor="doc-qual">
-                  {t('doctor.fieldQualification')}
-                </label>
-                <input
-                  id="doc-qual"
-                  className="mv-input"
-                  type="text"
-                  value={qualification}
-                  onChange={(e) => setQualification(e.target.value)}
-                />
-              </div>
-            </div>
-
-            <div className="mv-filter-grid">
-              <div className="mv-field">
-                <label className="mv-label" htmlFor="doc-start">
-                  {t('doctor.fieldStartTime')}
-                </label>
-                <input
-                  id="doc-start"
-                  className="mv-input"
-                  type="time"
-                  value={startTime}
-                  onChange={(e) => setStartTime(e.target.value)}
-                />
-              </div>
-              <div className="mv-field">
-                <label className="mv-label" htmlFor="doc-end">
-                  {t('doctor.fieldEndTime')}
-                </label>
-                <input
-                  id="doc-end"
-                  className="mv-input"
-                  type="time"
-                  value={endTime}
-                  onChange={(e) => setEndTime(e.target.value)}
-                />
-              </div>
-            </div>
-
-            <div>
-              <AccessibleButton
-                type="submit"
-                variant="primary"
-                label={t('doctor.saveProfileButton')}
-              />
-            </div>
-          </form>
-
-          <hr className="mv-divider" />
-
-          {/* Documents Section (Private by default) */}
+        {activeTab === 'overview' && (
           <div className="mv-stack">
-            <strong>{t('doctor.documentsTitle')}</strong>
-            <p className="mv-help-text" style={{ marginBottom: 0 }}>
-              {t('doctor.documentsPrivacyNote')}
-            </p>
-            <div className="mv-filter-grid">
-              <input
-                id="doc-cert-title-input"
-                name="doc-cert-title-input"
-                aria-label="Certificate title"
-                className="mv-input"
-                type="text"
-                placeholder="Certificate title (e.g., MBBS Degree)"
-                value={certTitle}
-                onChange={(e) => setCertTitle(e.target.value)}
-              />
-              <label className="mv-btn" style={{ cursor: 'pointer' }}>
-                <FilePlus2 size={18} aria-hidden="true" />
-                <span>{t('doctor.addDocumentButton')}</span>
-                <input
-                  id="doc-cert-file-input"
-                  name="doc-cert-file-input"
-                  type="file"
-                  accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
-                  style={{ display: 'none' }}
-                  onChange={handleCertificateUpload}
-                />
-              </label>
+            <div className="mv-kpi-grid">
+              <button
+                type="button"
+                className="mv-kpi-card"
+                onClick={() => setActiveTab('appointments')}
+              >
+                <span className="mv-kpi-value">{pendingAppointments.length}</span>
+                <span className="mv-kpi-label">{t('doctor.kpiPending')}</span>
+              </button>
+              <button
+                type="button"
+                className="mv-kpi-card"
+                onClick={() => setActiveTab('appointments')}
+              >
+                <span className="mv-kpi-value">{appointments.length}</span>
+                <span className="mv-kpi-label">{t('doctor.kpiTotalPatients')}</span>
+                {nextAppointment ? (
+                  <span style={{ fontSize: '0.74rem', color: 'var(--mv-text-secondary)' }}>
+                    Next: {nextAppointment.appointmentDate} {nextAppointment.appointmentTime}
+                  </span>
+                ) : null}
+              </button>
+              <button
+                type="button"
+                className="mv-kpi-card"
+                onClick={() => setActiveTab('shared')}
+              >
+                <span className="mv-kpi-value">{sharedReports.length}</span>
+                <span className="mv-kpi-label">{t('doctor.kpiSharedData')}</span>
+              </button>
+              <button
+                type="button"
+                className="mv-kpi-card"
+                onClick={() => setActiveTab('chat')}
+              >
+                <span className="mv-kpi-value">{chatThreads.length}</span>
+                <span className="mv-kpi-label">{t('doctor.kpiActiveChats')}</span>
+              </button>
             </div>
-            {doctor.documents.map((doc) => (
-              <div key={doc.id} className="mv-med-card">
-                <div className="mv-row">
-                  <strong>
-                    {doc.title} ({doc.fileName})
-                  </strong>
-                  <span className="mv-badge mv-badge-muted">{doc.reviewStatus}</span>
-                </div>
-                <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                  <input
-                    id={`doc-vis-${doc.id}`}
-                    name={`doc-vis-${doc.id}`}
-                    type="checkbox"
-                    checked={doc.isPublic}
-                    onChange={(e) => {
-                      toggleDoctorDocumentVisibility(session.userId, doc.id, e.target.checked);
-                      setRefreshTick((n) => n + 1);
-                    }}
-                  />
-                  <span>{t('doctor.documentPublicLabel')}</span>
-                </label>
-              </div>
-            ))}
-          </div>
 
-          <hr className="mv-divider" />
+            {renderAppointmentsSection()}
 
-          <div className="mv-stack">
-            <strong>{t('doctor.leaveTitle')}</strong>
-            <div className="mv-row">
-              <input
-                id="doc-leave-date"
-                name="doc-leave-date"
-                aria-label={t('doctor.leaveTitle')}
-                className="mv-input"
-                type="date"
-                value={leaveDateInput}
-                onChange={(e) => setLeaveDateInput(e.target.value)}
-              />
-              <AccessibleButton
-                icon={<Plus size={18} />}
-                label={t('doctor.addLeaveButton')}
-                onClick={handleAddLeave}
-              />
-            </div>
-            {doctor.leaveDates.length > 0 && (
-              <div className="mv-tag-row">
-                {doctor.leaveDates.map((d) => (
-                  <AccessibleButton
-                    key={d}
-                    icon={<Trash2 size={16} />}
-                    label={d}
-                    onClick={() => {
-                      removeDoctorLeaveDate(session.userId, d);
-                      setRefreshTick((n) => n + 1);
-                    }}
-                  />
-                ))}
-              </div>
-            )}
-          </div>
-        </section>
-
-        <section className="mv-card mv-stack" aria-labelledby="doc-appts-title">
-          <h2 id="doc-appts-title" className="mv-section-title">
-            <span className="mv-brand">
-              <CalendarCheck size={20} aria-hidden="true" />
-              <span>{t('doctor.appointmentsTitle')}</span>
-            </span>
-          </h2>
-
-          {appointments.length === 0 ? (
-            <p className="mv-help-text" style={{ marginBottom: 0 }}>
-              {t('doctor.appointmentsEmpty')}
-            </p>
-          ) : (
             <div className="mv-stack">
-              {appointments.map((appt) => (
-                <article key={appt.id} className="mv-med-card">
-                  <div className="mv-row">
-                    <div>
-                      <strong>
-                        {appt.appointmentDate} • {appt.appointmentTime}
-                      </strong>
-                      <div style={{ fontSize: '0.88rem', color: 'var(--mv-text-secondary)' }}>
-                        {appt.notes || appt.clinicOrAddress || appt.id}
-                      </div>
-                    </div>
-                    <span className="mv-badge">{appt.status}</span>
+              {(
+                [
+                  {
+                    id: 'calendar',
+                    label: t('doctor.tabCalendar'),
+                    icon: <Calendar size={17} />,
+                    content: renderCalendarSection,
+                  },
+                  {
+                    id: 'chat',
+                    label: `${t('doctor.tabChat')} (${chatThreads.length})`,
+                    icon: <MessageSquare size={17} />,
+                    content: renderChatSection,
+                  },
+                  {
+                    id: 'shared',
+                    label: `${t('doctor.tabShared')} (${sharedReports.length})`,
+                    icon: <FileText size={17} />,
+                    content: renderSharedSection,
+                  },
+                  {
+                    id: 'clinic',
+                    label: t('doctor.tabClinic'),
+                    icon: <ShieldCheck size={17} />,
+                    content: renderClinicSection,
+                  },
+                ] as const
+              ).map((drawer) => {
+                const isOpen = expandedOverviewDrawer === drawer.id;
+                return (
+                  <div key={drawer.id} className="mv-slide-group">
+                    <button
+                      type="button"
+                      className="mv-btn mv-slide-trigger"
+                      style={{ width: '100%' }}
+                      aria-expanded={isOpen}
+                      onClick={() =>
+                        setExpandedOverviewDrawer((prev) =>
+                          prev === drawer.id ? null : drawer.id
+                        )
+                      }
+                    >
+                      <span className="mv-brand">
+                        {drawer.icon}
+                        <span>{drawer.label}</span>
+                      </span>
+                      <ChevronDown
+                        size={16}
+                        className="mv-slide-chevron"
+                        data-open={isOpen ? 'true' : 'false'}
+                        aria-hidden="true"
+                      />
+                    </button>
+                    {isOpen ? <div>{drawer.content()}</div> : null}
                   </div>
-
-                  {appt.status === 'requested' && (
-                    <div className="mv-button-group">
-                      <AccessibleButton
-                        variant="primary"
-                        icon={<CheckCircle2 size={18} />}
-                        label={t('doctor.confirmButton')}
-                        onClick={() => handleAppointmentAction(appt.id, 'confirmed')}
-                      />
-                      <AccessibleButton
-                        className="mv-btn-danger"
-                        icon={<XCircle size={18} />}
-                        label={t('doctor.rejectButton')}
-                        onClick={() => handleAppointmentAction(appt.id, 'rejected')}
-                      />
-                    </div>
-                  )}
-
-                  {appt.status === 'confirmed' && (
-                    <div className="mv-button-group">
-                      <AccessibleButton
-                        variant="primary"
-                        icon={<CheckCircle2 size={18} />}
-                        label={t('appointments.markCompleted')}
-                        onClick={() => handleAppointmentAction(appt.id, 'completed')}
-                      />
-                    </div>
-                  )}
-                </article>
-              ))}
+                );
+              })}
             </div>
-          )}
-        </section>
-
-        <section className="mv-card mv-stack" aria-labelledby="doc-shared-title">
-          <div>
-            <h2 id="doc-shared-title" className="mv-section-title">
-              <span className="mv-brand">
-                <FileText size={20} aria-hidden="true" />
-                <span>{t('doctor.sharedReportsTitle')}</span>
-              </span>
-            </h2>
-            <p className="mv-help-text" style={{ marginBottom: 0 }}>
-              {t('doctor.sharedReportsHelp')}
-            </p>
           </div>
+        )}
 
-          {sharedReports.length === 0 ? (
-            <p className="mv-help-text" style={{ marginBottom: 0 }}>
-              {t('doctor.sharedReportsEmpty')}
-            </p>
-          ) : (
-            <div className="mv-stack">
-              {sharedReports.map((rep) => (
-                <article key={rep.reportId} className="mv-med-card">
-                  <strong>{rep.title}</strong>
-                  <div style={{ fontSize: '0.88rem', color: 'var(--mv-text-secondary)' }}>
-                    {rep.reportDate} • {rep.fileName}
-                    {rep.expiresAt ? ` • Expires ${rep.expiresAt}` : ''}
-                  </div>
-                </article>
-              ))}
-            </div>
-          )}
-        </section>
+        {activeTab === 'appointments' && renderAppointmentsSection()}
+        {activeTab === 'calendar' && renderCalendarSection()}
+        {activeTab === 'shared' && renderSharedSection()}
+        {activeTab === 'chat' && renderChatSection()}
+        {activeTab === 'clinic' && renderClinicSection()}
 
         <div>
           <AccessibleButton

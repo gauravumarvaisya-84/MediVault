@@ -1,6 +1,10 @@
 {
   "rewrites": [
     {
+      "source": "/(AUDIT\\.md|README\\.md|\\.env.*|\\.git.*|docs/.*)",
+      "destination": "/404"
+    },
+    {
       "source": "/((?!api/|assets/|sw\\.js|manifest\\.webmanifest).*)",
       "destination": "/index.html"
     }
@@ -15,7 +19,7 @@
         { "key": "Permissions-Policy", "value": "camera=(self), geolocation=(self), microphone=(), payment=()" },
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; worker-src 'self' blob:; child-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data: https://tiles.openfreemap.org; connect-src 'self' blob: data: https://tiles.openfreemap.org https://tile.openstreetmap.org https://nominatim.openstreetmap.org https://overpass-api.de https://maps.mail.ru https://overpass.kumi.systems https://cdn.jsdelivr.net https://tessdata.projectnaptha.com"
+          "value": "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; worker-src 'self' blob:; child-src 'self' blob:; style-src 'self' 'unsafe-inline' https://api.mapbox.com https://maps.geoapify.com; img-src 'self' data: blob: https:; font-src 'self' data: https://tiles.openfreemap.org https://api.mapbox.com https://maps.geoapify.com; connect-src 'self' blob: data: https://maps.geoapify.com https://api.geoapify.com https://api.mapbox.com https://*.tiles.mapbox.com https://events.mapbox.com https://tiles.openfreemap.org https://tile.openstreetmap.org https://nominatim.openstreetmap.org https://overpass-api.de https://maps.mail.ru https://overpass.kumi.systems https://cdn.jsdelivr.net https://tessdata.projectnaptha.com"
         }
       ]
     },

@@ -11,6 +11,8 @@ export interface AppConfig {
   cloudSyncEnabled: boolean;
   supabaseUrl: string | null;
   supabaseAnonKey: string | null;
+  geoapifyApiKey: string | null;
+  mapboxAccessToken: string | null;
   discoveryAppId: string;
 }
 
@@ -50,6 +52,13 @@ export function parseAppConfig(rawEnv: Record<string, string | undefined>): AppC
     ? rawEnv.VITE_SUPABASE_ANON_KEY.trim()
     : null;
 
+  const geoapifyApiKey = isUsablePublicKey(rawEnv.VITE_GEOAPIFY_API_KEY)
+    ? rawEnv.VITE_GEOAPIFY_API_KEY.trim()
+    : null;
+  const mapboxAccessToken = isUsablePublicKey(rawEnv.VITE_MAPBOX_ACCESS_TOKEN)
+    ? rawEnv.VITE_MAPBOX_ACCESS_TOKEN.trim()
+    : null;
+
   const discoveryAppId = rawEnv.VITE_DISCOVERY_APP_ID?.trim() || 'MediVault/0.1.0';
 
   return {
@@ -58,6 +67,8 @@ export function parseAppConfig(rawEnv: Record<string, string | undefined>): AppC
     cloudSyncEnabled: Boolean(supabaseUrl && supabaseAnonKey),
     supabaseUrl,
     supabaseAnonKey,
+    geoapifyApiKey,
+    mapboxAccessToken,
     discoveryAppId,
   };
 }
