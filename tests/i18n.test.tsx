@@ -32,16 +32,16 @@ describe('Stage 1 Localization (EN / HI / GU)', () => {
   it('switches UI language live on initial onboarding screen and persists selection', () => {
     render(<App skipSplash />);
 
-    expect(screen.getByText('Welcome to MediVault')).toBeInTheDocument();
+    expect(screen.getByText('Welcome to Medix')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'हिन्दी (Hindi)' }));
     expect(document.documentElement.lang).toBe('hi');
     expect(window.localStorage.getItem('medivault.language')).toBe('hi');
-    expect(screen.getByText('मेडीवॉल्ट में आपका स्वागत है')).toBeInTheDocument();
+    expect(screen.getByText('मेडिक्स में आपका स्वागत है')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'ગુજરાતી (गुजराती)' }));
     expect(document.documentElement.lang).toBe('gu');
     expect(window.localStorage.getItem('medivault.language')).toBe('gu');
-    expect(screen.getByText('મેડીવોલ્ટમાં આપનું સ્વાગત છે')).toBeInTheDocument();
+    expect(screen.getByText('મેડિક્સમાં આપનું સ્વાગત છે')).toBeInTheDocument();
   });
 });

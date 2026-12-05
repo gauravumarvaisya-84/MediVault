@@ -305,7 +305,7 @@ export function NotificationsView({
       {/* Feed */}
       <section className="mv-card mv-stack" aria-label={t('reminders.feedTitle')}>
         {reminders.length === 0 ? (
-          <div className="mv-card-tint mv-stack">
+          <div className="mv-empty-state">
             <strong>{t('reminders.emptyFeedTitle', { name: activeProfile.fullName })}</strong>
             <p className="mv-help-text" style={{ marginBottom: 0 }}>
               {t('reminders.emptyFeedBody')}
@@ -637,9 +637,11 @@ export function NotificationsView({
         </form>
 
         {dailySchedules.length === 0 ? (
-          <p className="mv-help-text" style={{ marginBottom: 0 }}>
-            {t('reminders.dailyAlarmsEmpty')}
-          </p>
+          <div className="mv-empty-state">
+            <p className="mv-help-text" style={{ marginBottom: 0 }}>
+              {t('reminders.dailyAlarmsEmpty')}
+            </p>
+          </div>
         ) : (
           <div className="mv-stack">
             {dailySchedules.map((sched) => (
@@ -650,7 +652,7 @@ export function NotificationsView({
                       {sched.medicineName}
                       {sched.dosage ? ` — ${sched.dosage}` : ''}
                     </strong>
-                    <div style={{ fontSize: '0.86rem', color: 'var(--mv-text-secondary)' }}>
+                    <div className="mv-meta-row" style={{ marginTop: '0.2rem' }}>
                       {sched.slots
                         .map((s) => {
                           const slotName =

@@ -465,7 +465,7 @@ export function AppointmentsView({
         <h3 className="mv-section-title">{t('appointments.listTitle')}</h3>
 
         {appointments.length === 0 ? (
-          <div className="mv-card-tint mv-stack">
+          <div className="mv-empty-state">
             <strong>{t('appointments.emptyTitle', { name: activeProfile.fullName })}</strong>
             <p className="mv-help-text" style={{ marginBottom: 0 }}>
               {t('appointments.emptyBody')}
@@ -478,13 +478,13 @@ export function AppointmentsView({
                 <div className="mv-row" style={{ alignItems: 'flex-start' }}>
                   <div>
                     <strong style={{ fontSize: '1.05rem' }}>{appt.providerName}</strong>
-                    <div style={{ fontSize: '0.9rem', marginTop: '0.2rem' }}>
-                      {appt.appointmentDate} • {appt.appointmentTime} ({appt.timezone})
+                    <div className="mv-meta-row" style={{ marginTop: '0.2rem' }}>
+                      <span>
+                        {appt.appointmentDate} • {appt.appointmentTime} ({appt.timezone})
+                      </span>
                     </div>
                     {appt.clinicOrAddress ? (
-                      <div style={{ fontSize: '0.88rem', color: 'var(--mv-text-secondary)' }}>
-                        {appt.clinicOrAddress}
-                      </div>
+                      <div className="mv-meta-row">{appt.clinicOrAddress}</div>
                     ) : null}
                   </div>
                   <div className="mv-tag-row">
@@ -503,7 +503,7 @@ export function AppointmentsView({
                   </p>
                 ) : null}
 
-                <div className="mv-button-group">
+                <div className="mv-button-group mv-card-actions">
                   {sanitizePhoneForTel(appt.phone) ? (
                     <a
                       href={`tel:${sanitizePhoneForTel(appt.phone)}`}

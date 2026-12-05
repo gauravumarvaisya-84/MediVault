@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "MediVault",
-  "short_name": "MediVault",
+  "name": "Medix",
+  "short_name": "Medix",
   "description": "Your health. One place. Everywhere.",
   "start_url": "/",
   "scope": "/",

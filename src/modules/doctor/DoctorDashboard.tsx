@@ -325,9 +325,7 @@ export function DoctorDashboard() {
         </h2>
 
         {appointments.length === 0 ? (
-          <p className="mv-help-text" style={{ marginBottom: 0 }}>
-            {t('doctor.appointmentsEmpty')}
-          </p>
+          <div className="mv-empty-state">{t('doctor.appointmentsEmpty')}</div>
         ) : (
           <div className="mv-stack">
             {appointments.map((appt) => (
@@ -337,7 +335,7 @@ export function DoctorDashboard() {
                     <strong>
                       {appt.appointmentDate} • {appt.appointmentTime}
                     </strong>
-                    <div style={{ fontSize: '0.88rem', color: 'var(--mv-text-secondary)' }}>
+                    <div className="mv-meta-row">
                       {appt.notes || appt.clinicOrAddress || appt.id}
                     </div>
                   </div>
@@ -345,7 +343,7 @@ export function DoctorDashboard() {
                 </div>
 
                 {appt.status === 'requested' && (
-                  <div className="mv-button-group">
+                  <div className="mv-button-group mv-card-actions">
                     <AccessibleButton
                       variant="primary"
                       icon={<CheckCircle2 size={18} />}
@@ -593,17 +591,16 @@ export function DoctorDashboard() {
         </div>
 
         {sharedReports.length === 0 ? (
-          <p className="mv-help-text" style={{ marginBottom: 0 }}>
-            {t('doctor.sharedReportsEmpty')}
-          </p>
+          <div className="mv-empty-state">{t('doctor.sharedReportsEmpty')}</div>
         ) : (
           <div className="mv-stack">
             {sharedReports.map((rep) => (
               <article key={rep.reportId} className="mv-med-card">
                 <strong>{rep.title}</strong>
-                <div style={{ fontSize: '0.88rem', color: 'var(--mv-text-secondary)' }}>
-                  {rep.reportDate} • {rep.fileName}
-                  {rep.expiresAt ? ` • Expires ${rep.expiresAt}` : ''}
+                <div className="mv-meta-row">
+                  <span>{rep.reportDate}</span>
+                  <span>{rep.fileName}</span>
+                  {rep.expiresAt ? <span>Expires {rep.expiresAt}</span> : null}
                 </div>
               </article>
             ))}
@@ -629,9 +626,7 @@ export function DoctorDashboard() {
           </p>
         </div>
         {chatThreads.length === 0 ? (
-          <p className="mv-help-text" style={{ marginBottom: 0 }}>
-            {t('chat.doctorInboxEmpty')}
-          </p>
+          <div className="mv-empty-state">{t('chat.doctorInboxEmpty')}</div>
         ) : (
           <div className="mv-stack">
             {chatThreads.map((thread) => (
@@ -970,6 +965,7 @@ export function DoctorDashboard() {
                 setActiveTab('clinic');
                 setShowSettings(true);
               }}
+              onPhotoUpdated={() => setRefreshTick((n) => n + 1)}
             />
           </div>
         </div>
@@ -983,7 +979,7 @@ export function DoctorDashboard() {
               <strong>{t('doctor.portalBadge')}</strong>
             </span>
             <div className="mv-tag-row">
-              <span className={statusBadgeClass}>
+              <span className={`${statusBadgeClass} mv-frosted-pill`}>
                 <ShieldCheck size={15} aria-hidden="true" />
                 <span>{getStatusLabel()}</span>
               </span>

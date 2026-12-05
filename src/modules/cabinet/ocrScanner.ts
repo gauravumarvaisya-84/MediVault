@@ -646,7 +646,7 @@ function extractWarningsFromLines(lines: OcrLine[]): string[] {
 
 /**
  * Parses legible medicine & prescription label text using rule-based extraction
- * adapted from Mearnab01/drug-label-extractor + MediVault's blister/INR parsers,
+ * adapted from Mearnab01/drug-label-extractor + Medix's blister/INR parsers,
  * attaching per-field OCR line grounding ('verified' vs 'review') without fabricating dates.
  */
 export function parseMedicineOcrText(

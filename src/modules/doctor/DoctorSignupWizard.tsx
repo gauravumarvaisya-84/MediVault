@@ -209,18 +209,41 @@ export function DoctorSignupWizard({ onError, mapAuthError }: DoctorSignupWizard
 
   return (
     <form className="mv-stack" onSubmit={(e) => void handleFinalSubmit(e)} noValidate>
-      <div className="mv-row">
-        <strong>
-          Doctor Signup — Step {wizardStep} of 6
-        </strong>
-        <span className="mv-badge mv-badge-warning">
-          {wizardStep === 1 && 'Account'}
-          {wizardStep === 2 && 'Professional Info'}
-          {wizardStep === 3 && 'Qualifications & Reg'}
-          {wizardStep === 4 && 'Clinic & Hours'}
-          {wizardStep === 5 && 'Documents'}
-          {wizardStep === 6 && 'Review & Submit'}
-        </span>
+      <div className="mv-stack" style={{ gap: '0.45rem' }}>
+        <div className="mv-row">
+          <strong>
+            Doctor Signup — Step {wizardStep} of 6
+          </strong>
+          <span className="mv-badge mv-badge-warning">
+            {wizardStep === 1 && 'Account'}
+            {wizardStep === 2 && 'Professional Info'}
+            {wizardStep === 3 && 'Qualifications & Reg'}
+            {wizardStep === 4 && 'Clinic & Hours'}
+            {wizardStep === 5 && 'Documents'}
+            {wizardStep === 6 && 'Review & Submit'}
+          </span>
+        </div>
+        <div
+          className="mv-wizard-steps"
+          role="progressbar"
+          aria-valuenow={wizardStep}
+          aria-valuemin={1}
+          aria-valuemax={6}
+          aria-label={`Step ${wizardStep} of 6`}
+        >
+          {[1, 2, 3, 4, 5, 6].map((stepNum) => (
+            <div
+              key={stepNum}
+              className={`mv-wizard-step-bar ${
+                stepNum === wizardStep
+                  ? 'mv-wizard-step-bar-active'
+                  : stepNum < wizardStep
+                    ? 'mv-wizard-step-bar-done'
+                    : ''
+              }`}
+            />
+          ))}
+        </div>
       </div>
 
       {wizardStep === 1 && (
@@ -704,7 +727,7 @@ export function DoctorSignupWizard({ onError, mapAuthError }: DoctorSignupWizard
                   )
                 }
               >
-                <option value="medivault">MediVault Request Slot</option>
+                <option value="medivault">Medix Request Slot</option>
                 <option value="phone">Clinic Phone Call</option>
                 <option value="external_url">External Booking URL</option>
               </select>

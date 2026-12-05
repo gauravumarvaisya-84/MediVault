@@ -126,7 +126,7 @@ export function ProviderChatPanel({
         <div className="mv-button-group">
           {safeEmail ? (
             <a
-              href={`mailto:${safeEmail}?subject=${encodeURIComponent(`MediVault Inquiry — ${providerName}`)}`}
+              href={`mailto:${safeEmail}?subject=${encodeURIComponent(`Medix Inquiry — ${providerName}`)}`}
               className="mv-btn"
               style={{ textDecoration: 'none' }}
             >
@@ -150,9 +150,11 @@ export function ProviderChatPanel({
 
       <div className="mv-chat-thread" role="log" aria-live="polite">
         {messages.length === 0 ? (
-          <p className="mv-help-text" style={{ marginBottom: 0 }}>
-            {t('chat.emptyThread')}
-          </p>
+          <div className="mv-empty-state">
+            <p className="mv-help-text" style={{ marginBottom: 0 }}>
+              {t('chat.emptyThread')}
+            </p>
+          </div>
         ) : (
           messages.map((msg) => (
             <article

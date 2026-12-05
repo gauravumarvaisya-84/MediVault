@@ -192,13 +192,55 @@ export function AdminDashboard() {
             <p className="mv-help-text" style={{ marginBottom: 0 }}>
               Aggregate platform counts only — private patient report files and medicines remain isolated.
             </p>
-            <div className="mv-filter-grid">
-              <div className="mv-card-tint">Users: <strong>{health.totalUsers}</strong></div>
-              <div className="mv-card-tint">Doctors: <strong>{health.totalDoctors}</strong></div>
-              <div className="mv-card-tint">Pending Review: <strong>{health.pendingDoctors}</strong></div>
-              <div className="mv-card-tint">Verified Doctors: <strong>{health.verifiedDoctors}</strong></div>
-              <div className="mv-card-tint">Pending Corrections: <strong>{health.pendingCorrections}</strong></div>
-              <div className="mv-card-tint">Open Complaints: <strong>{health.openComplaints}</strong></div>
+            <div className="mv-kpi-grid">
+              <button
+                type="button"
+                className="mv-kpi-card"
+                onClick={() => setActiveTab('users')}
+              >
+                <span className="mv-kpi-value">{health.totalUsers}</span>
+                <span className="mv-kpi-label">Users</span>
+              </button>
+              <button
+                type="button"
+                className="mv-kpi-card"
+                onClick={() => setActiveTab('verification')}
+              >
+                <span className="mv-kpi-value">{health.totalDoctors}</span>
+                <span className="mv-kpi-label">Doctors</span>
+              </button>
+              <button
+                type="button"
+                className="mv-kpi-card"
+                onClick={() => setActiveTab('verification')}
+              >
+                <span className="mv-kpi-value">{health.pendingDoctors}</span>
+                <span className="mv-kpi-label">Pending Review</span>
+              </button>
+              <button
+                type="button"
+                className="mv-kpi-card"
+                onClick={() => setActiveTab('verification')}
+              >
+                <span className="mv-kpi-value">{health.verifiedDoctors}</span>
+                <span className="mv-kpi-label">Verified Doctors</span>
+              </button>
+              <button
+                type="button"
+                className="mv-kpi-card"
+                onClick={() => setActiveTab('listings')}
+              >
+                <span className="mv-kpi-value">{health.pendingCorrections}</span>
+                <span className="mv-kpi-label">Pending Corrections</span>
+              </button>
+              <button
+                type="button"
+                className="mv-kpi-card"
+                onClick={() => setActiveTab('complaints')}
+              >
+                <span className="mv-kpi-value">{health.openComplaints}</span>
+                <span className="mv-kpi-label">Open Complaints</span>
+              </button>
             </div>
           </section>
         )}
@@ -208,15 +250,20 @@ export function AdminDashboard() {
           <section className="mv-card mv-stack" aria-label="User and Doctor Management">
             <h2 className="mv-section-title">User & Doctor Management</h2>
             {users.length === 0 ? (
-              <p className="mv-help-text">No registered local accounts yet.</p>
+              <div className="mv-empty-state">
+                <p className="mv-help-text" style={{ marginBottom: 0 }}>
+                  No registered local accounts yet.
+                </p>
+              </div>
             ) : (
               users.map((user) => (
                 <article key={user.id} className="mv-med-card">
                   <div className="mv-row">
                     <div>
                       <strong>{user.displayName}</strong>
-                      <div style={{ fontSize: '0.86rem', color: 'var(--mv-text-secondary)' }}>
-                        {user.email} • Role: {user.role}
+                      <div className="mv-meta-row" style={{ marginTop: '0.2rem' }}>
+                        <span>{user.email}</span>
+                        <span>Role: {user.role}</span>
                       </div>
                     </div>
                     <AccessibleButton
@@ -259,9 +306,11 @@ export function AdminDashboard() {
             </div>
 
             {doctors.length === 0 ? (
-              <p className="mv-help-text" style={{ marginBottom: 0 }}>
-                {t('admin.verifyQueueEmpty')}
-              </p>
+              <div className="mv-empty-state">
+                <p className="mv-help-text" style={{ marginBottom: 0 }}>
+                  {t('admin.verifyQueueEmpty')}
+                </p>
+              </div>
             ) : (
               <div className="mv-stack">
                 {doctors.map((doc) => (
@@ -269,12 +318,13 @@ export function AdminDashboard() {
                     <div className="mv-row" style={{ alignItems: 'flex-start' }}>
                       <div>
                         <strong>{doc.fullName}</strong>
-                        <div style={{ fontSize: '0.88rem', color: 'var(--mv-text-secondary)' }}>
-                          {doc.specialty || '—'} • {doc.clinicName || '—'} ({doc.city || '—'})
+                        <div className="mv-meta-row" style={{ marginTop: '0.2rem' }}>
+                          <span>{doc.specialty || '—'}</span>
+                          <span>{doc.clinicName || '—'} ({doc.city || '—'})</span>
                         </div>
-                        <div style={{ fontSize: '0.86rem', marginTop: '0.2rem' }}>
-                          Reg#: {doc.registrationNumber || '—'} ({doc.registrationCouncil || '—'}) • Qual:{' '}
-                          {doc.qualification || '—'}
+                        <div className="mv-meta-row" style={{ marginTop: '0.15rem' }}>
+                          <span>Reg#: {doc.registrationNumber || '—'} ({doc.registrationCouncil || '—'})</span>
+                          <span>Qual: {doc.qualification || '—'}</span>
                         </div>
                       </div>
                       <span
@@ -371,9 +421,11 @@ export function AdminDashboard() {
             </h2>
 
             {corrections.length === 0 ? (
-              <p className="mv-help-text" style={{ marginBottom: 0 }}>
-                {t('admin.correctionsEmpty')}
-              </p>
+              <div className="mv-empty-state">
+                <p className="mv-help-text" style={{ marginBottom: 0 }}>
+                  {t('admin.correctionsEmpty')}
+                </p>
+              </div>
             ) : (
               <div className="mv-stack">
                 {corrections.map((item) => (
@@ -381,16 +433,16 @@ export function AdminDashboard() {
                     <div className="mv-row">
                       <div>
                         <strong>{item.listingName}</strong>
-                        <div style={{ fontSize: '0.88rem', color: 'var(--mv-text-secondary)' }}>
-                          {item.reason}
-                          {item.note ? ` — ${item.note}` : ''}
+                        <div className="mv-meta-row" style={{ marginTop: '0.2rem' }}>
+                          <span>{item.reason}</span>
+                          {item.note ? <span>{item.note}</span> : null}
                         </div>
                       </div>
                       <span className="mv-badge mv-badge-muted">{item.resolutionStatus}</span>
                     </div>
 
                     {item.resolutionStatus === 'pending' && (
-                      <div className="mv-button-group">
+                      <div className="mv-button-group mv-card-actions">
                         <AccessibleButton
                           variant="primary"
                           icon={<CheckCircle2 size={18} />}
@@ -416,7 +468,11 @@ export function AdminDashboard() {
           <section className="mv-card mv-stack" aria-label="Reports and Complaints">
             <h2 className="mv-section-title">User Reports & Complaints</h2>
             {complaints.length === 0 ? (
-              <p className="mv-help-text">No complaints submitted.</p>
+              <div className="mv-empty-state">
+                <p className="mv-help-text" style={{ marginBottom: 0 }}>
+                  No complaints submitted.
+                </p>
+              </div>
             ) : (
               complaints.map((c) => (
                 <article key={c.id} className="mv-med-card">
@@ -426,7 +482,7 @@ export function AdminDashboard() {
                   </div>
                   <div>{c.details}</div>
                   {c.status === 'open' && (
-                    <div className="mv-button-group">
+                    <div className="mv-button-group mv-card-actions">
                       <AccessibleButton
                         variant="primary"
                         label="Resolve"

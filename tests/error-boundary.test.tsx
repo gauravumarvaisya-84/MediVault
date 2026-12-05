@@ -20,7 +20,7 @@ describe('Stage 1 ErrorBoundary', () => {
     expect(screen.getByRole('alert')).toBeInTheDocument();
     expect(screen.getByText('Something went wrong')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Reload MediVault' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reload Medix' }));
     expect(onReset).toHaveBeenCalledTimes(1);
 
     consoleSpy.mockRestore();

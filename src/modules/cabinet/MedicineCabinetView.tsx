@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BellRing,
@@ -59,6 +59,7 @@ interface MedicineCabinetViewProps {
   onSwitchFamily: () => void;
   onDataChanged?: () => void;
   externalRefreshTick?: number;
+  openScannerTick?: number;
   showInlineUndo?: boolean;
 }
 
@@ -109,6 +110,7 @@ export function MedicineCabinetView({
   onSwitchFamily,
   onDataChanged,
   externalRefreshTick = 0,
+  openScannerTick = 0,
   showInlineUndo = true,
 }: MedicineCabinetViewProps) {
   const { t } = useI18n();
@@ -117,10 +119,19 @@ export function MedicineCabinetView({
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const uploadInputRef = useRef<HTMLInputElement>(null);
   const ocrInputRef = useRef<HTMLInputElement>(null);
+  const lastScanTickRef = useRef(0);
 
   const [refreshTick, setRefreshTick] = useState(0);
   const [entryMode, setEntryMode] = useState<'manual' | 'ocr'>('manual');
   const [showForm, setShowForm] = useState(false);
+
+  useEffect(() => {
+    if (openScannerTick > lastScanTickRef.current) {
+      lastScanTickRef.current = openScannerTick;
+      setEntryMode('ocr');
+      setShowForm(true);
+    }
+  }, [openScannerTick]);
   const [showMoreDetails, setShowMoreDetails] = useState(false);
   const [editingId, setEditingId] = useState<string | undefined>(undefined);
 
@@ -661,11 +672,13 @@ export function MedicineCabinetView({
         )}
 
         {showForm && (
-          <form className="mv-stack" onSubmit={handleSubmit} noValidate>
+          <form className="mv-stack" onSubmit={handleSubmit} noValidate aria-busy={ocrRunning}>
             <hr className="mv-divider" />
 
             {ocrRunning && (
-              <div className="mv-card-tint">{t('cabinet.ocrRunning')}</div>
+              <div className="mv-card-tint" role="status" aria-live="polite">
+                {t('cabinet.ocrRunning')}
+              </div>
             )}
 
             {ocrStatusMessage && (
@@ -1063,6 +1076,7 @@ export function MedicineCabinetView({
               <AccessibleButton
                 type="submit"
                 variant="primary"
+                disabled={ocrRunning}
                 icon={<CheckCircle2 size={18} />}
                 label={
                   editingId
@@ -1159,16 +1173,14 @@ export function MedicineCabinetView({
         </div>
 
         {allMedicines.length === 0 ? (
-          <div className="mv-card-tint mv-stack">
+          <div className="mv-empty-state">
             <strong>{t('cabinet.emptyTitle', { name: activeProfile.fullName })}</strong>
             <p className="mv-help-text" style={{ marginBottom: 0 }}>
               {t('cabinet.emptyBody')}
             </p>
           </div>
         ) : visibleMedicines.length === 0 ? (
-          <p className="mv-help-text" style={{ marginBottom: 0 }}>
-            {t('cabinet.noMatches')}
-          </p>
+          <div className="mv-empty-state">{t('cabinet.noMatches')}</div>
         ) : (
           <div className="mv-stack">
             {visibleMedicines.map((med) => {
@@ -1196,15 +1208,15 @@ export function MedicineCabinetView({
                           {med.strength ? ` (${med.strength})` : ''}
                         </strong>
                         {med.brandName ? (
-                          <div style={{ fontSize: '0.88rem', color: 'var(--mv-text-secondary)' }}>
-                            {med.brandName}
-                          </div>
+                          <div className="mv-meta-row">{med.brandName}</div>
                         ) : null}
-                        <div style={{ fontSize: '0.9rem', marginTop: '0.25rem' }}>
-                          {t('cabinet.expiryLabel', { date: med.expiryDate })} •{' '}
-                          {t('cabinet.qtyLabel', {
-                            qty: med.unit ? `${med.quantity} ${med.unit}` : med.quantity,
-                          })}
+                        <div className="mv-meta-row" style={{ marginTop: '0.2rem' }}>
+                          <span>{t('cabinet.expiryLabel', { date: med.expiryDate })}</span>
+                          <span>
+                            {t('cabinet.qtyLabel', {
+                              qty: med.unit ? `${med.quantity} ${med.unit}` : med.quantity,
+                            })}
+                          </span>
                         </div>
                       </div>
                     </div>
@@ -1250,7 +1262,7 @@ export function MedicineCabinetView({
                     />
                   ) : null}
 
-                  <div className="mv-button-group">
+                  <div className="mv-button-group mv-card-actions">
                     {med.photoDataUrl ? (
                       <AccessibleButton
                         icon={isPhotoExpanded ? <EyeOff size={18} /> : <Eye size={18} />}

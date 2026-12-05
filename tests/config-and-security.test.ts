@@ -4,7 +4,7 @@ import { getAppConfig, parseAppConfig } from '../src/core/config/env';
 describe('Stage 1 Security & Config Baseline', () => {
   it('defaults to Local-First mode when Supabase env vars are missing or placeholders', () => {
     const emptyConfig = parseAppConfig({});
-    expect(emptyConfig.appName).toBe('MediVault');
+    expect(emptyConfig.appName).toBe('Medix');
     expect(emptyConfig.cloudSyncEnabled).toBe(false);
     expect(emptyConfig.supabaseUrl).toBeNull();
     expect(emptyConfig.supabaseAnonKey).toBeNull();
@@ -40,6 +40,6 @@ describe('Stage 1 Security & Config Baseline', () => {
   it('reads runtime config safely with no embedded secrets', () => {
     const runtimeConfig = getAppConfig();
     expect(runtimeConfig.cloudSyncEnabled).toBe(false);
-    expect(runtimeConfig.discoveryAppId).toBe('MediVault/0.1.0');
+    expect(runtimeConfig.discoveryAppId).toBe('Medix/0.1.0');
   });
 });

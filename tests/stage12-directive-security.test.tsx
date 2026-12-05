@@ -20,8 +20,15 @@ import {
   DoctorWorkspaceError,
   getDoctorByOwnerUserId,
   removeDoctorManualSlot,
+  updateDoctorPhoto,
   upsertDoctorManualSlot,
 } from '../src/modules/doctor/doctorService';
+import {
+  getUserProfileDetails,
+  restoreSession,
+  signInAccount,
+  signOutAccount,
+} from '../src/modules/auth/authService';
 import {
   applyOcrImageFilters,
   groundExtractedValue,
@@ -43,7 +50,7 @@ import {
   saveDailyMedicationSchedule,
 } from '../src/modules/reminders/reminderService';
 
-describe('Stage 12 MediVault Architecture & Security Directives', () => {
+describe('Stage 12 Medix Architecture & Security Directives', () => {
   beforeEach(() => {
     window.localStorage.clear();
     vi.restoreAllMocks();
@@ -435,7 +442,7 @@ describe('Stage 12 MediVault Architecture & Security Directives', () => {
     // Jump to Discover -> verify top banner and HFR link removed while slide drawers work
     fireEvent.click(screen.getByRole('button', { name: 'Discover' }));
     expect(
-      screen.queryByText(/even if providers have not joined MediVault/i)
+      screen.queryByText(/even if providers have not joined Medix/i)
     ).not.toBeInTheDocument();
     expect(
       screen.queryByText('Verify Indian facilities on official ABDM HFR Portal')
@@ -537,5 +544,82 @@ describe('Stage 12 MediVault Architecture & Security Directives', () => {
     expect(parsedRx.grounding?.name?.status).toBe('verified');
     expect(parsedRx.grounding?.quantity?.status).toBe('verified');
     expect(parsedRx.grounding?.expiryDate?.status).toBe('verified');
+  });
+
+  it('supports profile photo upload/removal from circular TopBarProfileMenu, Home greeting + quick scanner launch, and doctor photo updates', async () => {
+    const patientSess = await registerAccount({
+      displayName: 'Neha Sharma',
+      email: 'neha.sharma@example.com',
+      password: 'password123',
+      role: 'user',
+    });
+
+    const { unmount } = render(<App skipSplash />);
+    expect(await screen.findByText('Welcome back, Neha Sharma')).toBeInTheDocument();
+
+    // Open circular top-right profile menu & upload a profile photo
+    fireEvent.click(screen.getByRole('button', { name: 'Open profile and settings' }));
+    const photoInput = screen.getByLabelText('Upload Photo') as HTMLInputElement;
+    const avatarFile = new File(['avatar-bytes'], 'avatar.png', { type: 'image/png' });
+    fireEvent.change(photoInput, { target: { files: [avatarFile] } });
+
+    expect(await screen.findByText('Profile photo updated.')).toBeInTheDocument();
+    expect(getUserProfileDetails(patientSess.userId).photoDataUrl).toMatch(/^data:image\/png;base64,/);
+    expect(screen.getByRole('button', { name: 'Remove Photo' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Photo' }));
+    expect(getUserProfileDetails(patientSess.userId).photoDataUrl).toBeUndefined();
+
+    // Jump directly to scanner form from Home Card 1 quick action without breaking 2-card simplicity
+    fireEvent.click(screen.getByRole('button', { name: 'Scanner' }));
+    expect(await screen.findByRole('button', { name: 'Confirm & Save' })).toBeInTheDocument();
+    unmount();
+
+    // Doctor photo update syncs cleanly into DoctorAccountRecord
+    const docSess = await registerAccount({
+      displayName: 'Dr. Ritu Verma',
+      email: 'ritu.verma@clinic.in',
+      password: 'password123',
+      role: 'doctor',
+    });
+    const updatedDoc = updateDoctorPhoto(docSess.userId, 'data:image/png;base64,QUJD');
+    expect(updatedDoc.photoDataUrl).toBe('data:image/png;base64,QUJD');
+  });
+
+  it('persists hashed credentials cleanly across sign-up/sign-out/sign-in and remembers session under Medix branding', async () => {
+    await registerAccount({
+      displayName: 'Dr. Vikram Rao',
+      email: 'vikram.rao@clinic.in',
+      password: 'strong-pass-123',
+      role: 'doctor',
+    });
+
+    const rawStored = window.localStorage.getItem('medivault.users.v1') ?? '';
+    expect(rawStored).toContain('"passwordHash"');
+    expect(rawStored).toContain('"salt"');
+    expect(rawStored).not.toContain('strong-pass-123');
+    expect(restoreSession()?.email).toBe('vikram.rao@clinic.in');
+
+    // Sign out and sign back in via Onboarding UI even without manually clicking the Doctor role toggle
+    signOutAccount();
+    expect(restoreSession()).toBeNull();
+
+    render(<App skipSplash />);
+    expect(screen.getByText('Sign in to Medix')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Email address'), {
+      target: { value: 'vikram.rao@clinic.in' },
+    });
+    fireEvent.change(screen.getByLabelText('Password (at least 6 characters)'), {
+      target: { value: 'strong-pass-123' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign In' }));
+
+    expect(await screen.findByRole('heading', { name: /Medix • Doctor Dashboard/ })).toBeInTheDocument();
+    expect(restoreSession()?.role).toBe('doctor');
+
+    // Direct service signInAccount still rejects invalid password cleanly
+    await expect(
+      signInAccount({ email: 'vikram.rao@clinic.in', password: 'wrong-password' })
+    ).rejects.toMatchObject({ code: 'INVALID_CREDENTIALS' });
   });
 });

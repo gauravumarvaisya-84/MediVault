@@ -14,6 +14,7 @@ import {
   establishVerifiedAdminSession,
   hasCompletedOnboarding,
   hasStoredPendingAdminSession,
+  hydratePersistentAuth,
   registerAccount,
   resetAllLocalDeviceData,
   restoreSession,
@@ -120,18 +121,27 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   useEffect(() => {
-    if (session || !hasStoredPendingAdminSession()) return;
+    if (session) return;
     let cancelled = false;
-    void verifyServerAdminSession().then((verifiedSession) => {
-      if (cancelled || !verifiedSession) return;
-      setSession(verifiedSession);
-      setOnboardingCompleted(true);
-      setProfileState({ profiles: [], activeProfile: null });
-    });
+    if (hasStoredPendingAdminSession()) {
+      void verifyServerAdminSession().then((verifiedSession) => {
+        if (cancelled || !verifiedSession) return;
+        setSession(verifiedSession);
+        setOnboardingCompleted(true);
+        setProfileState({ profiles: [], activeProfile: null });
+      });
+    } else {
+      void hydratePersistentAuth().then((restored) => {
+        if (cancelled || !restored) return;
+        setSession(restored);
+        setOnboardingCompleted(true);
+        refreshProfiles(restored);
+      });
+    }
     return () => {
       cancelled = true;
     };
-  }, [session]);
+  }, [session, refreshProfiles]);
 
   const signOut = useCallback(() => {
     const wasAdmin = session?.role === 'admin';

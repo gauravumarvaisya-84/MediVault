@@ -50,7 +50,7 @@ describe('Stage 8 Appointments (Zero Payments)', () => {
     expect(listAppointmentsForProfile(session.userId, father.id)).toHaveLength(1);
 
     const gcalUrl = buildAppointmentGoogleCalendarUrl(appt);
-    expect(gcalUrl).toContain('MediVault%3A+Healthcare+appointment');
+    expect(gcalUrl).toContain('Medix%3A+Healthcare+appointment');
     expect(gcalUrl).not.toContain('Dr.+Sharma');
 
     deleteDependentProfile(session.userId, father.id);
@@ -170,13 +170,13 @@ describe('Stage 8 Appointments (Zero Payments)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Appointments' }));
 
     expect(
-      screen.getByText('No in-app payments or fees are processed by MediVault.')
+      screen.getByText('No in-app payments or fees are processed by Medix.')
     ).toBeInTheDocument();
 
     // Check honest empty state on Registered Doctor Slot tab
     fireEvent.click(screen.getByRole('button', { name: 'Registered Doctor Slot' }));
     expect(
-      screen.getByText('No MediVault-registered doctors available yet')
+      screen.getByText('No Medix-registered doctors available yet')
     ).toBeInTheDocument();
 
     // Log external appointment
@@ -193,7 +193,7 @@ describe('Stage 8 Appointments (Zero Payments)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save Visit Reminder' }));
 
     expect(screen.getByText('City Health Clinic')).toBeInTheDocument();
-    expect(screen.getByText('External booking — not confirmed by MediVault')).toBeInTheDocument();
+    expect(screen.getByText('External booking — not confirmed by Medix')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Mark Completed' }));
     expect(screen.getByText('Completed', { selector: 'span.mv-badge' })).toBeInTheDocument();

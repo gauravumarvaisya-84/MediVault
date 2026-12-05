@@ -59,10 +59,10 @@ export function parseAppConfig(rawEnv: Record<string, string | undefined>): AppC
     ? rawEnv.VITE_MAPBOX_ACCESS_TOKEN.trim()
     : null;
 
-  const discoveryAppId = rawEnv.VITE_DISCOVERY_APP_ID?.trim() || 'MediVault/0.1.0';
+  const discoveryAppId = rawEnv.VITE_DISCOVERY_APP_ID?.trim() || 'Medix/0.1.0';
 
   return {
-    appName: 'MediVault',
+    appName: 'Medix',
     env,
     cloudSyncEnabled: Boolean(supabaseUrl && supabaseAnonKey),
     supabaseUrl,

@@ -25,7 +25,7 @@ describe('Stage 1 Theme System', () => {
     document.documentElement.removeAttribute('data-theme');
   });
 
-  it('uses the approved MediVault color palette constants', () => {
+  it('uses the approved Medix color palette constants', () => {
     expect(APPROVED_PALETTE).toEqual({
       primaryForestGreen: '#1E6F50',
       darkPineGreen: '#164232',

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Bell,
   CalendarCheck,
@@ -85,6 +85,7 @@ export function AppShell() {
 
   const [route, setRoute] = useState<ShellRoute>('home');
   const [myHealthTab, setMyHealthTab] = useState<MyHealthSubTab>('cabinet');
+  const [launchScannerTick, setLaunchScannerTick] = useState(0);
 
   // Discovery prefill passed explicitly from HomeScreen search widget
   const [discoveryInitialQuery, setDiscoveryInitialQuery] = useState('');
@@ -176,6 +177,18 @@ export function AppShell() {
     return () => window.clearInterval(timer);
   }, [refreshAlerts]);
 
+  const hasMountedNavRef = useRef(false);
+  useEffect(() => {
+    if (!hasMountedNavRef.current) {
+      hasMountedNavRef.current = true;
+      return;
+    }
+    if (typeof document !== 'undefined') {
+      document.documentElement.scrollTop = 0;
+      document.body.scrollTop = 0;
+    }
+  }, [route, myHealthTab]);
+
   const softDeletedMeds =
     session && activeProfile
       ? listSoftDeletedMedicines(session.userId, activeProfile.id)
@@ -245,13 +258,13 @@ export function AppShell() {
     setComplaintSaved(true);
   }
 
-  const activeBottomTab: BottomNavTab =
+  const activeBottomTab: BottomNavTab | null =
     route === 'settings' || route === 'family' || route === 'appointments'
       ? route === 'settings'
         ? 'more'
         : 'my_health'
       : route === 'notifications'
-        ? 'home'
+        ? null
         : route;
 
   const navItems: { id: BottomNavTab; label: string; icon: React.ReactNode }[] = [
@@ -287,6 +300,7 @@ export function AppShell() {
               type="button"
               className="mv-compact-btn"
               onClick={toggleLightDark}
+              aria-label={t('theme.compactToggle')}
               title={resolvedTheme === 'dark' ? t('theme.light') : t('theme.dark')}
             >
               {resolvedTheme === 'dark' ? (
@@ -294,12 +308,12 @@ export function AppShell() {
               ) : (
                 <Moon size={18} aria-hidden="true" />
               )}
-              <span>{t('theme.compactToggle')}</span>
+              <span className="mv-hide-xs">{t('theme.compactToggle')}</span>
             </button>
 
             <button
               type="button"
-              className="mv-compact-btn"
+              className={`mv-compact-btn ${route === 'notifications' ? 'mv-btn-primary' : ''}`}
               onClick={() => setRoute('notifications')}
               aria-label={t('home.notificationsLabel')}
             >
@@ -384,6 +398,11 @@ export function AppShell() {
               setMyHealthTab('cabinet');
               setRoute('my_health');
             }}
+            onOpenScanner={() => {
+              setMyHealthTab('cabinet');
+              setLaunchScannerTick((n) => n + 1);
+              setRoute('my_health');
+            }}
             onLaunchDiscovery={handleLaunchDiscovery}
           />
         )}
@@ -447,6 +466,7 @@ export function AppShell() {
                 onBack={() => setRoute('home')}
                 onSwitchFamily={() => setMyHealthTab('family')}
                 externalRefreshTick={undoTick}
+                openScannerTick={launchScannerTick}
                 showInlineUndo={false}
                 onDataChanged={() => {
                   setUndoTick((n) => n + 1);

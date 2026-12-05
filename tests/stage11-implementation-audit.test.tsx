@@ -209,7 +209,7 @@ describe('Phase 4 Comprehensive Implementation Audit (OCR, Undo, Notifications, 
     expect(unifiedIcs).toContain('Dr. Shah Updated Clinic');
   });
 
-  it('prioritizes MediVault provider DB in Discovery, deduplicates OSM matches, and blocks doctor self-review', async () => {
+  it('prioritizes Medix provider DB in Discovery, deduplicates OSM matches, and blocks doctor self-review', async () => {
     const docSess = await registerAccount({
       displayName: 'Dr. Anand Mehta',
       email: 'anand@clinic.org',
@@ -233,7 +233,7 @@ describe('Phase 4 Comprehensive Implementation Audit (OCR, Undo, Notifications, 
       submitDoctorPatientReview(docSess, docRecord.id, 5, 'Self 5 stars!')
     ).toThrowError(DoctorWorkspaceError);
 
-    // Discovery searches MediVault first & deduplicates external OSM with same name
+    // Discovery searches Medix first & deduplicates external OSM with same name
     const mvListings = findMatchingRegisteredListings({
       centerLat: 23.0225,
       centerLon: 72.5714,
@@ -262,7 +262,7 @@ describe('Phase 4 Comprehensive Implementation Audit (OCR, Undo, Notifications, 
 
     const merged = mergeAndDeduplicateDiscoveryListings(mvListings, osmListings);
     expect(merged).toHaveLength(2);
-    expect(merged[0].source).toBe('MediVault Provider');
+    expect(merged[0].source).toBe('Medix Provider');
     expect(merged[1].source).toBe('OpenStreetMap');
   });
 

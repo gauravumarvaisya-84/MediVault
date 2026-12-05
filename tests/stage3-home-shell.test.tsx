@@ -14,14 +14,14 @@ describe('Stage 3 Splash, Clean Home Screen & 5-Tab Bottom Navigation', () => {
     vi.useFakeTimers();
     render(<App />);
 
-    expect(screen.getByText('MediVault')).toBeInTheDocument();
+    expect(screen.getByText('Medix')).toBeInTheDocument();
     expect(screen.getByText('Your health. One place. Everywhere.')).toBeInTheDocument();
 
     act(() => {
       vi.advanceTimersByTime(350);
     });
 
-    expect(screen.getByText('Welcome to MediVault')).toBeInTheDocument();
+    expect(screen.getByText('Welcome to Medix')).toBeInTheDocument();
     vi.useRealTimers();
   });
 

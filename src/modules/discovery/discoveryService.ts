@@ -57,7 +57,7 @@ export interface HealthcareListing {
   trustLabel: TrustLabel;
   providerStatus?: DoctorVerificationStatus;
   confirmationStatus: ConfirmationStatus;
-  source: 'MediVault Provider' | 'OpenStreetMap' | 'ABDM HPR' | 'ABDM HFR';
+  source: 'Medix Provider' | 'OpenStreetMap' | 'ABDM HPR' | 'ABDM HFR';
   registrationNumber?: string;
   estimatedDriveMinutes?: number;
   estimatedWalkMinutes?: number;
@@ -198,7 +198,7 @@ export interface RawOverpassElement {
 }
 
 /**
- * Normalizes Overpass API elements into clean MediVault listings without
+ * Normalizes Overpass API elements into clean Medix listings without
  * ever inventing missing phone numbers, ratings, hours, or pharmacy stock.
  */
 export function normalizeOverpassElements(
@@ -884,7 +884,7 @@ export function findMatchingRegisteredListings(options: {
           : 'provider_registered',
       providerStatus: normalizedStatus,
       confirmationStatus: verified ? 'recently_confirmed' : 'unconfirmed',
-      source: 'MediVault Provider',
+      source: 'Medix Provider',
       lastUpdated: provider.updatedAt,
     });
   }
@@ -893,8 +893,8 @@ export function findMatchingRegisteredListings(options: {
 }
 
 /**
- * Searches MediVault's provider directory first, merges external OSM listings,
- * deduplicates matching clinic/provider entries, and prioritizes MediVault accounts.
+ * Searches Medix's provider directory first, merges external OSM listings,
+ * deduplicates matching clinic/provider entries, and prioritizes Medix accounts.
  */
 export function mergeAndDeduplicateDiscoveryListings(
   medivaultListings: HealthcareListing[],
@@ -913,7 +913,7 @@ export function mergeAndDeduplicateDiscoveryListings(
     const key = ext.name.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
     const match = seenNormalized.get(key);
     if (match) {
-      // Deduplicate and preserve coordinates on the MediVault listing if missing
+      // Deduplicate and preserve coordinates on the Medix listing if missing
       if (match.osmId === 0 && match.lat && match.lon) {
         continue;
       }
@@ -922,16 +922,16 @@ export function mergeAndDeduplicateDiscoveryListings(
     combined.push(ext);
   }
 
-  // Prioritize credential-verified MediVault providers, then other MediVault providers, then by distance
+  // Prioritize credential-verified Medix providers, then other Medix providers, then by distance
   return combined.sort((a, b) => {
     const rankA =
-      a.source === 'MediVault Provider'
+      a.source === 'Medix Provider'
         ? isDoctorCredentialVerified(a.providerStatus)
           ? 0
           : 1
         : 2;
     const rankB =
-      b.source === 'MediVault Provider'
+      b.source === 'Medix Provider'
         ? isDoctorCredentialVerified(b.providerStatus)
           ? 0
           : 1

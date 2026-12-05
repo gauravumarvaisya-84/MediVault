@@ -110,7 +110,7 @@ export function HealthcareDiscoveryView({
   const [selectedListingId, setSelectedListingId] = useState<string | null>(null);
   const [chatListing, setChatListing] = useState<HealthcareListing | null>(null);
 
-  // Selected MediVault doctor profile modal/card
+  // Selected Medix doctor profile modal/card
   const [profileListing, setProfileListing] = useState<HealthcareListing | null>(null);
   const [reviewRating, setReviewRating] = useState<1 | 2 | 3 | 4 | 5>(5);
   const [reviewComment, setReviewComment] = useState('');
@@ -158,7 +158,7 @@ export function HealthcareDiscoveryView({
     setCenter({ lat, lon, label });
     const distanceOrigin = explicitOrigin ?? { lat, lon };
 
-    // Step 1: Query MediVault internal database of registered doctors/clinics/hospitals first
+    // Step 1: Query Medix internal database of registered doctors/clinics/hospitals first
     const mvListings = findMatchingRegisteredListings({
       centerLat: distanceOrigin.lat,
       centerLon: distanceOrigin.lon,
@@ -185,7 +185,7 @@ export function HealthcareDiscoveryView({
       setListings(merged);
       setSelectedListingId(merged[0]?.id ?? null);
     } catch (error) {
-      // Preserve MediVault database providers even if OSM is busy/offline
+      // Preserve Medix database providers even if OSM is busy/offline
       setListings(mvListings);
       setSelectedListingId(mvListings[0]?.id ?? null);
       setErrorMessage(
@@ -357,12 +357,12 @@ export function HealthcareDiscoveryView({
   }
 
   function renderStatusBadge(item: HealthcareListing) {
-    if (item.source === 'MediVault Provider') {
+    if (item.source === 'Medix Provider') {
       const status = normalizeDoctorStatus(item.providerStatus);
       const verified = isDoctorCredentialVerified(status);
       return (
         <>
-          <span className="mv-badge">{t('discovery.trustMediVaultProvider')}</span>
+          <span className="mv-badge">{t('discovery.trustMedixProvider')}</span>
           <span
             className={`mv-badge ${
               verified ? '' : status === 'rejected' ? 'mv-badge-danger' : 'mv-badge-warning'
@@ -468,7 +468,7 @@ export function HealthcareDiscoveryView({
           <div className="mv-badge mv-badge-muted">{t('discovery.stockUnknown')}</div>
         )}
 
-        <div className="mv-button-group">
+        <div className="mv-button-group mv-card-actions">
           {item.providerRecord ? (
             <AccessibleButton
               variant="primary"
@@ -496,7 +496,7 @@ export function HealthcareDiscoveryView({
 
           {safeEmail ? (
             <a
-              href={`mailto:${safeEmail}?subject=${encodeURIComponent(`MediVault Consultation — ${item.name}`)}`}
+              href={`mailto:${safeEmail}?subject=${encodeURIComponent(`Medix Consultation — ${item.name}`)}`}
               className="mv-btn"
               style={{ textDecoration: 'none' }}
             >
@@ -907,7 +907,7 @@ export function HealthcareDiscoveryView({
           />
         </div>
 
-        <div className="mv-row" style={{ flexWrap: 'wrap', gap: '0.65rem', alignItems: 'flex-start' }}>
+        <div className="mv-discovery-drawers">
           <div className="mv-slide-group">
             <button
               type="button"
@@ -1007,13 +1007,15 @@ export function HealthcareDiscoveryView({
         ) : null}
 
         {loading ? (
-          <div className="mv-card-tint">{t('discovery.loading')}</div>
+          <div className="mv-card-tint" role="status" aria-live="polite" aria-busy="true">
+            {t('discovery.loading')}
+          </div>
         ) : !center ? (
-          <div className="mv-card-tint">{t('discovery.emptyPrompt')}</div>
+          <div className="mv-empty-state">{t('discovery.emptyPrompt')}</div>
         ) : viewMode === 'map' ? (
           <div className="mv-stack">
             {filteredListings.length === 0 && (
-              <div className="mv-card-tint">{t('discovery.noResults')}</div>
+              <div className="mv-empty-state">{t('discovery.noResults')}</div>
             )}
             <Suspense fallback={<div className="mv-card-tint">{t('discovery.loading')}</div>}>
               <DiscoveryMapView
@@ -1030,7 +1032,7 @@ export function HealthcareDiscoveryView({
             {selectedListing ? renderListingCard(selectedListing) : null}
           </div>
         ) : filteredListings.length === 0 ? (
-          <div className="mv-card-tint">{t('discovery.noResults')}</div>
+          <div className="mv-empty-state">{t('discovery.noResults')}</div>
         ) : (
           <div className="mv-stack">{filteredListings.map(renderListingCard)}</div>
         )}

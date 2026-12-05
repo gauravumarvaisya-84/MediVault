@@ -1,11 +1,14 @@
-import React, { useState } from 'react';
-import { MapPin, Pill, Search, Stethoscope } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { BellRing, MapPin, Pill, ScanLine, Search, Stethoscope, Users } from 'lucide-react';
 import { useI18n } from '../../core/i18n/I18nProvider';
 import { AccessibleButton } from '../../shared/components/AccessibleButton';
+import { useAuth } from '../auth/AuthContext';
+import { listMedicinesForProfile } from '../cabinet/medicineService';
 import {
   DISCOVERY_RADIUS_KM_OPTIONS,
   DiscoveryCategoryFilter,
 } from '../discovery/discoveryService';
+import { listDailyMedicationSchedules } from '../reminders/reminderService';
 
 export interface HomeDiscoveryLaunchParams {
   query: string;
@@ -16,6 +19,7 @@ export interface HomeDiscoveryLaunchParams {
 
 interface HomeScreenProps {
   onOpenCabinet: () => void;
+  onOpenScanner?: () => void;
   onLaunchDiscovery: (params: HomeDiscoveryLaunchParams) => void;
 }
 
@@ -42,11 +46,30 @@ const HOME_CATEGORY_OPTIONS: Array<{
  *    and radius selector bar (1, 3, 5, 10, 20, 50 km) routing to dedicated Discovery.
  * Zero clutter, zero family lists, zero oversized 4-card grid, zero auto-launched map.
  */
-export function HomeScreen({ onOpenCabinet, onLaunchDiscovery }: HomeScreenProps) {
+export function HomeScreen({ onOpenCabinet, onOpenScanner, onLaunchDiscovery }: HomeScreenProps) {
   const { t } = useI18n();
+  const { session, activeProfile } = useAuth();
   const [searchQuery, setSearchQuery] = useState('');
   const [category, setCategory] = useState<DiscoveryCategoryFilter>('all');
   const [radiusKm, setRadiusKm] = useState<number>(5);
+
+  const cabinetStats = useMemo(() => {
+    if (!session || !activeProfile) {
+      return { medsCount: 0, alarmsCount: 0 };
+    }
+    const medsCount = listMedicinesForProfile(session.userId, activeProfile.id).filter(
+      (m) => !m.deletedAt
+    ).length;
+    const alarmsCount = listDailyMedicationSchedules(session.userId, activeProfile.id).filter(
+      (s) => s.active
+    ).length;
+    return { medsCount, alarmsCount };
+  }, [session, activeProfile]);
+
+  const displayName = (session?.displayName ?? '').trim() || (activeProfile?.fullName ?? '').trim();
+  const greetingText = displayName
+    ? t('home.greetingWithName', { name: displayName })
+    : t('home.greetingFallback');
 
   function handleSearchSubmit(event: React.FormEvent) {
     event.preventDefault();
@@ -59,6 +82,16 @@ export function HomeScreen({ onOpenCabinet, onLaunchDiscovery }: HomeScreenProps
 
   return (
     <div className="mv-stack">
+      <div className="mv-home-greeting-bar">
+        <div className="mv-home-greeting-text">{greetingText}</div>
+        {activeProfile && !activeProfile.isPrimary ? (
+          <span className="mv-badge mv-frosted-pill">
+            <Users size={13} aria-hidden="true" />
+            <span>{t('home.viewingProfileBadge', { name: activeProfile.fullName })}</span>
+          </span>
+        ) : null}
+      </div>
+
       {/* 1. My Medicine Cabinet at the top */}
       <section className="mv-card-tint mv-stack" aria-labelledby="home-cabinet-title">
         <div className="mv-brand">
@@ -74,13 +107,36 @@ export function HomeScreen({ onOpenCabinet, onLaunchDiscovery }: HomeScreenProps
             </p>
           </div>
         </div>
-        <div>
+        {(cabinetStats.medsCount > 0 || cabinetStats.alarmsCount > 0) && (
+          <div className="mv-tag-row">
+            {cabinetStats.medsCount > 0 && (
+              <span className="mv-badge mv-frosted-pill">
+                <Pill size={13} aria-hidden="true" />
+                <span>{t('home.activeMedsChip', { count: cabinetStats.medsCount })}</span>
+              </span>
+            )}
+            {cabinetStats.alarmsCount > 0 && (
+              <span className="mv-badge mv-frosted-pill">
+                <BellRing size={13} aria-hidden="true" />
+                <span>{t('home.activeAlarmsChip', { count: cabinetStats.alarmsCount })}</span>
+              </span>
+            )}
+          </div>
+        )}
+        <div className="mv-button-group">
           <AccessibleButton
             variant="primary"
             icon={<Pill size={18} />}
             label={t('home.openCabinet')}
             onClick={onOpenCabinet}
           />
+          {onOpenScanner ? (
+            <AccessibleButton
+              icon={<ScanLine size={18} />}
+              label={t('cabinet.ocrScannerButton')}
+              onClick={onOpenScanner}
+            />
+          ) : null}
         </div>
       </section>
 

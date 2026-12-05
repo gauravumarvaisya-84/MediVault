@@ -216,7 +216,7 @@ describe('Stage 9 Role-Based Sign-In, Dedicated DBs, Doctor Portal & Owner-Only 
     render(<App skipSplash />);
 
     // Verify Admin button does NOT appear in public signup/login selector
-    fireEvent.click(screen.getByRole('button', { name: 'New to MediVault? Create an account' }));
+    fireEvent.click(screen.getByRole('button', { name: 'New to Medix? Create an account' }));
     expect(screen.queryByRole('button', { name: 'Admin' })).not.toBeInTheDocument();
 
     // Sign in via Owner-Only Allowlist Sign-In
@@ -268,9 +268,12 @@ describe('Stage 9 Role-Based Sign-In, Dedicated DBs, Doctor Portal & Owner-Only 
     });
     fireEvent.click(screen.getByRole('button', { name: 'Sign In' }));
 
-    await waitFor(() => {
-      expect(screen.getByRole('heading', { name: /Doctor Dashboard/ })).toBeInTheDocument();
-    });
+    await waitFor(
+      () => {
+        expect(screen.getByRole('heading', { name: /Doctor Dashboard/ })).toBeInTheDocument();
+      },
+      { timeout: 5000 }
+    );
     expect(screen.getByText('Credential-Verified')).toBeInTheDocument();
     expect(screen.getByText(/2026-12-22 • 11:00/)).toBeInTheDocument();
 

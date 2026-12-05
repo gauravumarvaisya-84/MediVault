@@ -406,7 +406,7 @@ export function MedicalReportsView({
           </div>
         )}
 
-        <div className="mv-button-group">
+        <div className="mv-button-group mv-card-actions">
           <AccessibleButton
             icon={isPreviewing ? <EyeOff size={18} /> : <Eye size={18} />}
             label={isPreviewing ? t('reports.actionHidePreview') : t('reports.actionPreview')}
@@ -831,16 +831,14 @@ export function MedicalReportsView({
         )}
 
         {allReports.length === 0 ? (
-          <div className="mv-card-tint mv-stack">
+          <div className="mv-empty-state">
             <strong>{t('reports.emptyTitle', { name: activeProfile.fullName })}</strong>
             <p className="mv-help-text" style={{ marginBottom: 0 }}>
               {t('reports.emptyBody')}
             </p>
           </div>
         ) : visibleReports.length === 0 ? (
-          <p className="mv-help-text" style={{ marginBottom: 0 }}>
-            {t('reports.noMatches')}
-          </p>
+          <div className="mv-empty-state">{t('reports.noMatches')}</div>
         ) : viewMode === 'list' ? (
           <div className="mv-stack">{visibleReports.map(renderReportCard)}</div>
         ) : (

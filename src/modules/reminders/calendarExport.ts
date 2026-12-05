@@ -15,9 +15,9 @@ export function buildPrivacySafeEventTitle(
   includeMedicineName: boolean
 ): string {
   if (includeMedicineName) {
-    return `MediVault: ${reminder.medicineName} expiry check`;
+    return `Medix: ${reminder.medicineName} expiry check`;
   }
-  return 'MediVault: Medicine expiry check';
+  return 'Medix: Medicine expiry check';
 }
 
 export function buildPrivacySafeEventDescription(
@@ -25,9 +25,9 @@ export function buildPrivacySafeEventDescription(
   includeMedicineName: boolean
 ): string {
   if (includeMedicineName) {
-    return `Check ${reminder.medicineName} (expires ${reminder.expiryDate}) inside MediVault.`;
+    return `Check ${reminder.medicineName} (expires ${reminder.expiryDate}) inside Medix.`;
   }
-  return 'Open MediVault to review your upcoming medicine expiry reminder.';
+  return 'Open Medix to review your upcoming medicine expiry reminder.';
 }
 
 /**
@@ -77,7 +77,7 @@ export function buildRemindersIcsContent(
   const lines: string[] = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
-    'PRODID:-//MediVault//Health Reminders & Appointments//EN',
+    'PRODID:-//Medix//Health Reminders & Appointments//EN',
     'CALSCALE:GREGORIAN',
     'METHOD:PUBLISH',
   ];
@@ -105,13 +105,13 @@ export function buildRemindersIcsContent(
     const timeCompact = `${appt.appointmentTime.replace(':', '')}00`;
     const summary = escapeIcsText(
       includeMedicineName
-        ? `MediVault Appointment: ${appt.providerName}`
-        : 'MediVault: Healthcare appointment'
+        ? `Medix Appointment: ${appt.providerName}`
+        : 'Medix: Healthcare appointment'
     );
     const description = escapeIcsText(
       includeMedicineName
         ? `Visit ${appt.providerName}${appt.clinicOrAddress ? ` at ${appt.clinicOrAddress}` : ''} (${appt.appointmentTime})`
-        : 'Open MediVault to view your scheduled appointment details.'
+        : 'Open Medix to view your scheduled appointment details.'
     );
 
     lines.push(
@@ -133,13 +133,13 @@ export function buildRemindersIcsContent(
       const timeCompact = `${slotTime.replace(':', '')}00`;
       const summary = escapeIcsText(
         includeMedicineName
-          ? `MediVault Dose: ${sched.medicineName} (${slot})`
-          : `MediVault: Daily ${slot} medication reminder`
+          ? `Medix Dose: ${sched.medicineName} (${slot})`
+          : `Medix: Daily ${slot} medication reminder`
       );
       const description = escapeIcsText(
         includeMedicineName
           ? `Take ${sched.medicineName}${sched.dosage ? ` (${sched.dosage})` : ''} at ${slotTime}.`
-          : 'Open MediVault to view your daily medication intake schedule.'
+          : 'Open Medix to view your daily medication intake schedule.'
       );
       lines.push(
         'BEGIN:VEVENT',

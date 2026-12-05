@@ -14,6 +14,11 @@ import {
 import { ensureAdminRecord } from '../admin/adminService';
 import { ensureDoctorProfile } from '../doctor/doctorService';
 import { ensurePrimaryProfile } from '../family/familyService';
+import {
+  clearAuthSnapshotDb,
+  loadAuthSnapshotFromDb,
+  saveAuthSnapshotToDb,
+} from './authPersistence';
 
 export type AccountRole = 'user' | 'doctor' | 'admin';
 export const PUBLIC_SIGNUP_ROLES: readonly ('user' | 'doctor')[] = ['user', 'doctor'];
@@ -100,11 +105,30 @@ export function setUserDisabledState(userId: string, disabled: boolean): void {
   const idx = users.findIndex((u) => u.id === userId);
   if (idx < 0) return;
   users[idx] = { ...users[idx], disabled };
-  writeJson(STORAGE_KEYS.users, users);
+  persistUsersAndMirror(users, readJson<AuthSession | null>(STORAGE_KEYS.session, null));
 }
 
 function readAllUsers(): StoredUserRecord[] {
   return readJson<StoredUserRecord[]>(STORAGE_KEYS.users, []);
+}
+
+function persistUsersAndMirror(users: StoredUserRecord[], session: AuthSession | null): void {
+  try {
+    writeJson(STORAGE_KEYS.users, users);
+  } catch {
+    const compactUsers = users.map((u) =>
+      u.profileDetails?.photoDataUrl
+        ? { ...u, profileDetails: { ...u.profileDetails, photoDataUrl: undefined } }
+        : u
+    );
+    writeJson(STORAGE_KEYS.users, compactUsers);
+  }
+  void saveAuthSnapshotToDb({
+    users,
+    session,
+    onboardingCompleted: hasCompletedOnboarding(),
+    updatedAt: new Date().toISOString(),
+  });
 }
 
 function ensureRoleWorkspace(user: StoredUserRecord): void {
@@ -117,7 +141,10 @@ function ensureRoleWorkspace(user: StoredUserRecord): void {
   }
 }
 
-function issueSession(user: StoredUserRecord): AuthSession {
+async function issueSessionAndPersist(
+  user: StoredUserRecord,
+  allUsers: StoredUserRecord[]
+): Promise<AuthSession> {
   const session: AuthSession = {
     sessionId: generateId(),
     userId: user.id,
@@ -128,6 +155,12 @@ function issueSession(user: StoredUserRecord): AuthSession {
   };
   writeJson(STORAGE_KEYS.session, session);
   writeJson(STORAGE_KEYS.onboardingCompleted, true);
+  await saveAuthSnapshotToDb({
+    users: allUsers,
+    session,
+    onboardingCompleted: true,
+    updatedAt: new Date().toISOString(),
+  });
   return session;
 }
 
@@ -162,7 +195,13 @@ export async function registerAccount(input: {
     throw new AuthError('PASSWORD_TOO_SHORT');
   }
 
-  const users = readAllUsers();
+  let users = readAllUsers();
+  if (users.length === 0) {
+    const dbSnap = await loadAuthSnapshotFromDb();
+    if (dbSnap && Array.isArray(dbSnap.users) && dbSnap.users.length > 0) {
+      users = dbSnap.users;
+    }
+  }
   if (users.some((u) => u.email === email)) {
     throw new AuthError('EMAIL_ALREADY_EXISTS');
   }
@@ -182,15 +221,14 @@ export async function registerAccount(input: {
       updatedAt: new Date().toISOString(),
     },
     createdAt: new Date().toISOString(),
-  passwordHash,
+    passwordHash,
     salt,
   };
 
   users.push(newUser);
-  writeJson(STORAGE_KEYS.users, users);
-
+  persistUsersAndMirror(users, null);
   ensureRoleWorkspace(newUser);
-  return issueSession(newUser);
+  return issueSessionAndPersist(newUser, users);
 }
 
 export async function signInAccount(input: {
@@ -208,7 +246,15 @@ export async function signInAccount(input: {
     throw new AuthError('INVALID_CREDENTIALS');
   }
 
-  const users = readAllUsers();
+  let users = readAllUsers();
+  if (!users.some((u) => u.email === email)) {
+    const dbSnap = await loadAuthSnapshotFromDb();
+    if (dbSnap && Array.isArray(dbSnap.users) && dbSnap.users.length > 0) {
+      users = dbSnap.users;
+      persistUsersAndMirror(users, readJson<AuthSession | null>(STORAGE_KEYS.session, null));
+    }
+  }
+
   const user = users.find((u) => u.email === email);
   if (!user) {
     throw new AuthError('INVALID_CREDENTIALS');
@@ -228,7 +274,7 @@ export async function signInAccount(input: {
   }
 
   ensureRoleWorkspace({ ...user, role: userRole });
-  return issueSession({ ...user, role: userRole });
+  return issueSessionAndPersist({ ...user, role: userRole }, users);
 }
 
 // Only holds an admin sessionId verified during this JS runtime via /api/admin/auth or /api/admin/session.
@@ -244,7 +290,7 @@ export function establishVerifiedAdminSession(input: {
   displayName?: string;
 }): AuthSession {
   const email = normalizeEmail(input.email);
-  const displayName = input.displayName?.trim() || 'MediVault Owner';
+  const displayName = input.displayName?.trim() || 'Medix Owner';
   const userId = `owner:${email}`;
   ensureAdminRecord(userId, displayName);
   const session: AuthSession = {
@@ -332,8 +378,43 @@ export function updateUserProfileDetails(
     mobile,
     profileDetails: nextDetails,
   };
-  writeJson(STORAGE_KEYS.users, users);
+  persistUsersAndMirror(users, readJson<AuthSession | null>(STORAGE_KEYS.session, null));
   return nextDetails;
+}
+
+export async function hydratePersistentAuth(): Promise<AuthSession | null> {
+  const snapshot = await loadAuthSnapshotFromDb();
+  if (!snapshot) return null;
+
+  if (Array.isArray(snapshot.users) && snapshot.users.length > 0 && readAllUsers().length === 0) {
+    try {
+      writeJson(STORAGE_KEYS.users, snapshot.users);
+    } catch {
+      // Already safe inside IndexedDB
+    }
+  }
+  if (snapshot.onboardingCompleted && !hasCompletedOnboarding()) {
+    writeJson(STORAGE_KEYS.onboardingCompleted, true);
+  }
+
+  const restored = restoreSession();
+  if (restored) return restored;
+
+  const snapSession = snapshot.session;
+  if (!snapSession || snapSession.role === 'admin' || snapSession.userId.startsWith('owner:')) {
+    return null;
+  }
+
+  const users = readAllUsers().length > 0 ? readAllUsers() : snapshot.users;
+  const owner = users.find((u) => u.id === snapSession.userId);
+  if (!owner || owner.disabled) return null;
+
+  const role: AccountRole = owner.role ?? snapSession.role ?? 'user';
+  const validSession: AuthSession = { ...snapSession, role };
+  writeJson(STORAGE_KEYS.session, validSession);
+  writeJson(STORAGE_KEYS.onboardingCompleted, true);
+  ensureRoleWorkspace({ ...owner, role });
+  return validSession;
 }
 
 export function restoreSession(): AuthSession | null {
@@ -369,11 +450,18 @@ export function restoreSession(): AuthSession | null {
 export function signOutAccount(): void {
   verifiedAdminSessionIdInMemory = null;
   removeKey(STORAGE_KEYS.session);
+  void saveAuthSnapshotToDb({
+    users: readAllUsers(),
+    session: null,
+    onboardingCompleted: hasCompletedOnboarding(),
+    updatedAt: new Date().toISOString(),
+  });
 }
 
 export function resetAllLocalDeviceData(): void {
   verifiedAdminSessionIdInMemory = null;
   clearAllAccountAndHealthData();
+  void clearAuthSnapshotDb();
 }
 
 export function hasCompletedOnboarding(): boolean {

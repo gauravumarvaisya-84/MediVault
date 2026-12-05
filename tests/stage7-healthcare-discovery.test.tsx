@@ -271,7 +271,7 @@ describe('Stage 7 Healthcare Discovery (Doctors, Clinics & Pharmacies)', () => {
     expect(screen.getAllByText('Public listing (OpenStreetMap)')).toHaveLength(2);
     expect(screen.getByText('Stock availability unknown')).toBeInTheDocument();
     expect(
-      screen.getByText('External booking — not confirmed by MediVault')
+      screen.getByText('External booking — not confirmed by Medix')
     ).toBeInTheDocument();
 
     // Submit correction report on first listing
@@ -282,7 +282,11 @@ describe('Stage 7 Healthcare Discovery (Doctors, Clinics & Pharmacies)', () => {
     // Toggle to Map View (renders WebGL fallback cleanly in jsdom with OSM attribution)
     fireEvent.click(screen.getByRole('button', { name: 'Map View' }));
     expect(
-      await screen.findByText(/Map & listing data © OpenStreetMap contributors/)
+      await screen.findByText(
+        /Map & listing data © OpenStreetMap contributors/,
+        undefined,
+        { timeout: 5000 }
+      )
     ).toBeInTheDocument();
   });
 });

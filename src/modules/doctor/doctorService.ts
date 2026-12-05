@@ -66,7 +66,7 @@ export interface DoctorReviewRecord {
   authorName: string;
   rating: 1 | 2 | 3 | 4 | 5;
   comment: string;
-  source: 'MediVault Patient Visit';
+  source: 'Medix Patient Visit';
   createdAt: string;
 }
 
@@ -106,7 +106,7 @@ export interface DoctorAccountRecord {
   documents: DoctorCertificateDocument[];
   reviews: DoctorReviewRecord[];
   isClaimed?: boolean;
-  dataSource: 'MediVault Registered Provider';
+  dataSource: 'Medix Registered Provider';
   credentialNotes?: string;
   verificationStatus: DoctorVerificationStatus;
   reviewedByAdminId?: string;
@@ -176,7 +176,7 @@ export function readAllDoctorRecords(): DoctorAccountRecord[] {
     reviews: Array.isArray(doc.reviews) ? doc.reviews : [],
     leaveDates: Array.isArray(doc.leaveDates) ? doc.leaveDates : [],
     manualSlots: Array.isArray(doc.manualSlots) ? doc.manualSlots : [],
-    dataSource: 'MediVault Registered Provider',
+    dataSource: 'Medix Registered Provider',
     verificationStatus: normalizeDoctorStatus(doc.verificationStatus),
   }));
 }
@@ -260,7 +260,7 @@ export function ensureDoctorProfile(
     documents: [],
     reviews: [],
     isClaimed: true,
-    dataSource: 'MediVault Registered Provider',
+    dataSource: 'Medix Registered Provider',
     verificationStatus: 'registered', // Never self-verified
     workingHours: {
       startTime: '09:00',
@@ -501,7 +501,7 @@ export function submitDoctorPatientReview(
     authorName: reviewerSession.displayName,
     rating,
     comment: trimmedComment,
-    source: 'MediVault Patient Visit',
+    source: 'Medix Patient Visit',
     createdAt: new Date().toISOString(),
   };
 
@@ -555,6 +555,27 @@ export function removeDoctorLeaveDate(ownerUserId: string, leaveDate: string): D
   const updated: DoctorAccountRecord = {
     ...current,
     leaveDates: current.leaveDates.filter((d) => d !== leaveDate),
+    updatedAt: new Date().toISOString(),
+  };
+  all[index] = updated;
+  writeJson(DOCTORS_DB_KEY, all);
+  syncDoctorsToProviderDirectory(all);
+  return updated;
+}
+
+export function updateDoctorPhoto(
+  ownerUserId: string,
+  photoDataUrl?: string
+): DoctorAccountRecord {
+  const all = readAllDoctorRecords();
+  const index = all.findIndex((d) => d.ownerUserId === ownerUserId);
+  if (index < 0) {
+    throw new DoctorWorkspaceError('DOCTOR_NOT_FOUND');
+  }
+
+  const updated: DoctorAccountRecord = {
+    ...all[index],
+    photoDataUrl,
     updatedAt: new Date().toISOString(),
   };
   all[index] = updated;

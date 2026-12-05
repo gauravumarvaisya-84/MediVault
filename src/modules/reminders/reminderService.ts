@@ -562,7 +562,7 @@ export function evaluateAndTriggerDailyIntakeAlarms(
         ) {
           const dosagePart = sched.dosage ? ` — Dosage: ${sched.dosage}` : '';
           try {
-            new window.Notification(`MediVault Alarm: ${sched.medicineName}`, {
+            new window.Notification(`Medix Alarm: ${sched.medicineName}`, {
               body: `Scheduled ${slot} (${scheduledTime}) intake${dosagePart}`,
               tag: `medivault-intake-${sched.id}-${slot}-${todayIso}`,
               silent: prefs.notificationMode === 'silent',

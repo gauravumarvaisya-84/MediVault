@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Globe, LogOut, Monitor, Moon, Save, Sun, Trash2, User } from 'lucide-react';
+import { Camera, Globe, LogOut, Monitor, Moon, Save, Sun, Trash2, User } from 'lucide-react';
 import { SUPPORTED_LANGUAGES, SupportedLanguage } from '../../core/i18n/i18n';
 import { useI18n } from '../../core/i18n/I18nProvider';
 import { useTheme } from '../../core/theme/ThemeProvider';
@@ -12,6 +12,7 @@ import {
   UserProfileDetails,
 } from '../auth/authService';
 import { useAuth } from '../auth/AuthContext';
+import { readImageAsDataUrl } from '../cabinet/imageCaptureHelper';
 
 const LANGUAGE_LABEL_KEYS: Record<SupportedLanguage, 'language.en' | 'language.hi' | 'language.gu'> = {
   en: 'language.en',
@@ -26,6 +27,7 @@ export function SettingsView() {
   const [confirmReset, setConfirmReset] = useState(false);
 
   const initialDetails = session ? getUserProfileDetails(session.userId) : {};
+  const [photoDataUrl, setPhotoDataUrl] = useState<string | undefined>(initialDetails.photoDataUrl);
   const [mobile, setMobile] = useState(initialDetails.mobile ?? '');
   const [dob, setDob] = useState(initialDetails.dob ?? '');
   const [gender, setGender] = useState<UserProfileDetails['gender']>(initialDetails.gender ?? '');
@@ -46,6 +48,23 @@ export function SettingsView() {
     { mode: 'system', label: t('theme.system'), icon: <Monitor size={18} /> },
   ];
 
+  async function handleSettingsPhotoSelected(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || !session) return;
+    setProfileError(null);
+    setProfileStatus(null);
+    try {
+      const dataUrl = await readImageAsDataUrl(file);
+      setPhotoDataUrl(dataUrl);
+      updateUserProfileDetails(session.userId, { photoDataUrl: dataUrl });
+      setProfileStatus(t('profile.photoUpdated'));
+      window.dispatchEvent(new CustomEvent('medivault:profile-updated'));
+    } catch {
+      setProfileError(t('profile.photoError'));
+    }
+  }
+
   function handleSaveProfile(event: React.FormEvent) {
     event.preventDefault();
     if (!session) return;
@@ -53,6 +72,7 @@ export function SettingsView() {
     setProfileStatus(null);
     try {
       updateUserProfileDetails(session.userId, {
+        photoDataUrl,
         mobile,
         dob: dob || undefined,
         gender: gender || undefined,
@@ -64,6 +84,7 @@ export function SettingsView() {
         emergencyContactPhone: emergencyPhone || undefined,
       });
       setProfileStatus(t('auth.profileSaved'));
+      window.dispatchEvent(new CustomEvent('medivault:profile-updated'));
     } catch (error) {
       if (error instanceof AuthError && error.code === 'MOBILE_INVALID') {
         setProfileError(t('auth.errorMobileInvalid'));
@@ -138,9 +159,51 @@ export function SettingsView() {
               {profileError}
             </div>
           )}
-          {profileStatus && <div className="mv-badge">{profileStatus}</div>}
+          {profileStatus && (
+            <div className="mv-alert-success" role="status">
+              {profileStatus}
+            </div>
+          )}
 
           <form className="mv-stack" onSubmit={handleSaveProfile}>
+            <div className="mv-row">
+              <div className="mv-brand">
+                <div className="mv-avatar-btn" aria-hidden="true" style={{ cursor: 'default' }}>
+                  {photoDataUrl ? (
+                    <img src={photoDataUrl} alt="" />
+                  ) : (
+                    <span>{(session.displayName || 'MV').slice(0, 2).toUpperCase()}</span>
+                  )}
+                </div>
+                <div className="mv-button-group">
+                  <label className="mv-btn" style={{ cursor: 'pointer' }}>
+                    <Camera size={16} aria-hidden="true" />
+                    <span>{t('profile.uploadPhoto')}</span>
+                    <input
+                      id="settings-profile-photo"
+                      aria-label={t('profile.uploadPhoto')}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      style={{ display: 'none' }}
+                      onChange={(e) => void handleSettingsPhotoSelected(e)}
+                    />
+                  </label>
+                  {photoDataUrl ? (
+                    <AccessibleButton
+                      className="mv-btn-danger"
+                      icon={<Trash2 size={16} />}
+                      label={t('profile.removePhoto')}
+                      onClick={() => {
+                        setPhotoDataUrl(undefined);
+                        updateUserProfileDetails(session.userId, { photoDataUrl: undefined });
+                        window.dispatchEvent(new CustomEvent('medivault:profile-updated'));
+                      }}
+                    />
+                  ) : null}
+                </div>
+              </div>
+            </div>
+
             <div className="mv-filter-grid">
               <div className="mv-field">
                 <label className="mv-label" htmlFor="profile-mobile">

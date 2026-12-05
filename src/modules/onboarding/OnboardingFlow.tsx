@@ -127,7 +127,7 @@ export function OnboardingFlow() {
               : undefined,
         });
       } else {
-        await signIn({ email, password, expectedRole: role });
+        await signIn({ email, password });
       }
     } catch (error) {
       if (error instanceof AuthError) {
@@ -173,18 +173,41 @@ export function OnboardingFlow() {
   return (
     <main className="mv-page">
       <div className="mv-container">
-        <header className="mv-card mv-header">
-          <div className="mv-brand">
-            <BrandLogo size={44} alt={t('app.name')} />
-            <div>
-              <h1 className="mv-title">{t('app.name')}</h1>
-              <p className="mv-subtitle">{t('app.tagline')}</p>
+        <header className="mv-card mv-stack">
+          <div className="mv-header">
+            <div className="mv-brand">
+              <BrandLogo size={44} alt={t('app.name')} />
+              <div>
+                <h1 className="mv-title">{t('app.name')}</h1>
+                <p className="mv-subtitle">{t('app.tagline')}</p>
+              </div>
             </div>
+            <span className="mv-badge">
+              <ShieldCheck size={16} aria-hidden="true" />
+              <span>{t('onboarding.stepIndicator', { current: step, total: 3 })}</span>
+            </span>
           </div>
-          <span className="mv-badge">
-            <ShieldCheck size={16} aria-hidden="true" />
-            <span>{t('onboarding.stepIndicator', { current: step, total: 3 })}</span>
-          </span>
+          <div
+            className="mv-wizard-steps mv-wizard-steps-3"
+            role="progressbar"
+            aria-valuenow={step}
+            aria-valuemin={1}
+            aria-valuemax={3}
+            aria-label={t('onboarding.stepIndicator', { current: step, total: 3 })}
+          >
+            {[1, 2, 3].map((stepNum) => (
+              <div
+                key={stepNum}
+                className={`mv-wizard-step-bar ${
+                  stepNum === step
+                    ? 'mv-wizard-step-bar-active'
+                    : stepNum < step
+                      ? 'mv-wizard-step-bar-done'
+                      : ''
+                }`}
+              />
+            ))}
+          </div>
         </header>
 
         {step === 1 && (
@@ -209,7 +232,7 @@ export function OnboardingFlow() {
               ))}
             </div>
 
-            <div className="mv-row" style={{ justifyContent: 'flex-end' }}>
+            <div className="mv-row mv-card-actions" style={{ justifyContent: 'flex-end' }}>
               <AccessibleButton
                 variant="primary"
                 icon={<ArrowRight size={18} />}
@@ -256,7 +279,7 @@ export function OnboardingFlow() {
               </p>
             </div>
 
-            <div className="mv-row">
+            <div className="mv-row mv-card-actions">
               <AccessibleButton
                 icon={<ArrowLeft size={18} />}
                 label={t('common.back')}
@@ -330,6 +353,7 @@ export function OnboardingFlow() {
                     type="submit"
                     variant="primary"
                     disabled={submitting}
+                    aria-busy={submitting}
                     icon={<ShieldAlert size={18} />}
                     label={t('owner.signInButton')}
                   />
@@ -595,6 +619,7 @@ export function OnboardingFlow() {
                         type="submit"
                         variant="primary"
                         disabled={submitting}
+                        aria-busy={submitting}
                         icon={authMode === 'register' ? <UserPlus size={18} /> : <LogIn size={18} />}
                         label={
                           authMode === 'register' ? t('auth.registerButton') : t('auth.signInButton')

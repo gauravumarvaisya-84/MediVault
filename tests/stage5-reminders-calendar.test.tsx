@@ -184,11 +184,11 @@ describe('Stage 5 Expiry Tracking, Reliable Reminders & In-Built Calendar', () =
     const safeUrl = buildGoogleCalendarTemplateUrl(reminders[0], false);
     expect(safeUrl).toContain('https://calendar.google.com/calendar/render');
     expect(safeUrl).not.toContain('PrivateInsulinBrand');
-    expect(safeUrl).toContain('MediVault%3A+Medicine+expiry+check');
+    expect(safeUrl).toContain('Medix%3A+Medicine+expiry+check');
 
     const safeIcs = buildRemindersIcsContent(reminders, false);
     expect(safeIcs).toContain('BEGIN:VCALENDAR');
-    expect(safeIcs).toContain('SUMMARY:MediVault: Medicine expiry check');
+    expect(safeIcs).toContain('SUMMARY:Medix: Medicine expiry check');
     expect(safeIcs).not.toContain('PrivateInsulinBrand');
 
     const detailedIcs = buildRemindersIcsContent(reminders, true);

@@ -152,7 +152,7 @@ export function FamilyProfilesView({ onBack }: FamilyProfilesViewProps) {
                     ({t(RELATIONSHIP_LABEL_KEYS[profile.relationship])}
                     {profile.birthYear ? ` • ${profile.birthYear}` : ''})
                   </span>
-                  <div style={{ marginTop: '0.25rem', display: 'flex', gap: '0.4rem' }}>
+                  <div className="mv-tag-row" style={{ marginTop: '0.35rem' }}>
                     <span className="mv-badge">
                       {profile.isPrimary
                         ? t('family.primaryTag')

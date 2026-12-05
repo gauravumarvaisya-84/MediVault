@@ -159,7 +159,7 @@ export function listAppointmentsForProfile(
 
 /**
  * Logs a personal / external appointment (e.g. booked by phone or external link).
- * Strictly labeled as external_log — never implies confirmation by MediVault.
+ * Strictly labeled as external_log — never implies confirmation by Medix.
  */
 export function createExternalAppointmentLog(
   ownerUserId: string,
@@ -238,7 +238,7 @@ export function hasProviderSlotConflict(
 }
 
 /**
- * Requests an appointment slot with a verified MediVault-registered provider,
+ * Requests an appointment slot with a verified Medix-registered provider,
  * enforcing working hours, leave dates, and strict double-booking prevention.
  */
 export function requestRegisteredAppointment(
@@ -487,9 +487,9 @@ export function buildAppointmentGoogleCalendarUrl(appointment: AppointmentRecord
   const dateCompact = appointment.appointmentDate.replaceAll('-', '');
   const params = new URLSearchParams({
     action: 'TEMPLATE',
-    text: 'MediVault: Healthcare appointment',
+    text: 'Medix: Healthcare appointment',
     dates: `${dateCompact}/${dateCompact}`,
-    details: 'Open MediVault to review your scheduled appointment details.',
+    details: 'Open Medix to review your scheduled appointment details.',
   });
   return `https://calendar.google.com/calendar/render?${params.toString()}`;
 }
