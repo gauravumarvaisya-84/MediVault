@@ -703,4 +703,32 @@ describe('Stage 12 Medix Architecture & Security Directives', () => {
 
     expect(await screen.findByText('Cross-tab instant update verified.')).toBeInTheDocument();
   });
+
+  it('authenticates on a new device with empty localStorage via /api/auth/login', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          userId: 'remote-user-1',
+          email: 'codematrix@gmail.com',
+          displayName: 'code',
+          role: 'user',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    const session = await signInAccount({
+      email: 'codematrix@gmail.com',
+      password: 'password123',
+    });
+
+    expect(fetchSpy).toHaveBeenCalledWith(
+      '/api/auth/login',
+      expect.objectContaining({ method: 'POST' })
+    );
+    expect(session.userId).toBe('remote-user-1');
+    expect(session.email).toBe('codematrix@gmail.com');
+    expect(restoreSession()?.email).toBe('codematrix@gmail.com');
+    fetchSpy.mockRestore();
+  });
 });

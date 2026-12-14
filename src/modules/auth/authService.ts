@@ -230,7 +230,7 @@ export async function registerAccount(input: {
 
   if (typeof fetch === 'function') {
     try {
-      await fetch('/api/auth/register', {
+      const res = await fetch('/api/auth/register', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
@@ -242,7 +242,16 @@ export async function registerAccount(input: {
           role,
         }),
       });
-    } catch {
+      if (res.status === 409) {
+        throw new AuthError('EMAIL_ALREADY_EXISTS');
+      }
+      if (res.status === 403) {
+        throw new AuthError('ADMIN_SIGNUP_FORBIDDEN');
+      }
+    } catch (err) {
+      if (err instanceof AuthError) {
+        throw err;
+      }
       // Graceful offline/local fallback
     }
   }
@@ -267,6 +276,68 @@ export async function signInAccount(input: {
   }
 
   let users = readAllUsers();
+
+  // Try server-side Vercel Postgres login first so accounts created on another device work anywhere
+  if (typeof fetch === 'function') {
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      });
+      if (res.ok) {
+        const remote = (await res.json()) as {
+          userId?: string;
+          email?: string;
+          displayName?: string;
+          role?: AccountRole;
+        };
+        if (
+          remote &&
+          typeof remote.userId === 'string' &&
+          typeof remote.email === 'string' &&
+          (remote.role === 'user' || remote.role === 'doctor')
+        ) {
+          const userRole: AccountRole = remote.role;
+          if (input.expectedRole && userRole !== input.expectedRole) {
+            throw new AuthError('ROLE_MISMATCH');
+          }
+          let localUser = users.find((u) => u.email === email);
+          if (!localUser) {
+            const salt = generateSalt();
+            const passwordHash = await hashPassword(password, salt);
+            localUser = {
+              id: remote.userId,
+              email: remote.email,
+              displayName: remote.displayName || remote.email,
+              role: userRole,
+              createdAt: new Date().toISOString(),
+              passwordHash,
+              salt,
+            };
+            users = [...users, localUser];
+            persistUsersAndMirror(users, null);
+          }
+          ensureRoleWorkspace({ ...localUser, role: userRole });
+          return issueSessionAndPersist({ ...localUser, role: userRole }, users);
+        }
+      }
+      if (res.status === 401) {
+        throw new AuthError('INVALID_CREDENTIALS');
+      }
+      if (res.status === 403) {
+        throw new AuthError('ACCOUNT_DISABLED');
+      }
+      // 404 / 503 (DB not configured / offline) -> fall back to local device credentials
+    } catch (err) {
+      if (err instanceof AuthError) {
+        throw err;
+      }
+      // Network error -> fall back to local device credentials
+    }
+  }
+
   if (!users.some((u) => u.email === email)) {
     const dbSnap = await loadAuthSnapshotFromDb();
     if (dbSnap && Array.isArray(dbSnap.users) && dbSnap.users.length > 0) {
@@ -291,19 +362,6 @@ export async function signInAccount(input: {
   const userRole: AccountRole = user.role ?? 'user';
   if (input.expectedRole && userRole !== input.expectedRole) {
     throw new AuthError('ROLE_MISMATCH');
-  }
-
-  if (typeof fetch === 'function') {
-    try {
-      await fetch('/api/auth/login', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password }),
-      });
-    } catch {
-      // Graceful offline/local fallback
-    }
   }
 
   ensureRoleWorkspace({ ...user, role: userRole });
