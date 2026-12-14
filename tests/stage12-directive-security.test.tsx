@@ -15,6 +15,7 @@ import { sanitizeMailtoEmail } from '../src/core/security/urlSafety';
 import { ThemeProvider } from '../src/core/theme/ThemeProvider';
 import { App } from '../src/app/App';
 import { listAppointmentsForProfile } from '../src/modules/appointments/appointmentService';
+import { AuthProvider } from '../src/modules/auth/AuthContext';
 import { registerAccount } from '../src/modules/auth/authService';
 import {
   DoctorWorkspaceError,
@@ -35,8 +36,13 @@ import {
   parseMedicineOcrText,
 } from '../src/modules/cabinet/ocrScanner';
 import { parseChatMessageForScheduleProposals } from '../src/modules/chat/chatScheduleParser';
-import { listChatMessagesForProviderThread } from '../src/modules/chat/chatService';
+import {
+  CHAT_STORAGE_KEY,
+  listChatMessagesForProviderThread,
+  sendChatMessage,
+} from '../src/modules/chat/chatService';
 import { ProviderChatPanel } from '../src/modules/chat/ProviderChatPanel';
+import { HealthcareDiscoveryView } from '../src/modules/discovery/HealthcareDiscoveryView';
 import {
   estimateTravelTimeMinutes,
   geocodeMissingCoordinates,
@@ -621,5 +627,80 @@ describe('Stage 12 Medix Architecture & Security Directives', () => {
     await expect(
       signInAccount({ email: 'vikram.rao@clinic.in', password: 'wrong-password' })
     ).rejects.toMatchObject({ code: 'INVALID_CREDENTIALS' });
+  });
+
+  it('reloads chat instantly on user/doctor messages & storage sync and displays all chat history at bottom of Discovery', async () => {
+    const userSess = await registerAccount({
+      displayName: 'Meera Joshi',
+      email: 'meera.joshi@example.com',
+      password: 'password123',
+      role: 'user',
+    });
+    const profileId = listProfilesForUser(userSess.userId)[0].id;
+
+    render(
+      <ThemeProvider>
+        <I18nProvider>
+          <AuthProvider>
+            <HealthcareDiscoveryView />
+          </AuthProvider>
+        </I18nProvider>
+      </ThemeProvider>
+    );
+
+    expect(screen.getByTestId('discovery-chat-history')).toBeInTheDocument();
+    expect(
+      screen.getByText('No chats yet. Message any doctor or clinic above to start a conversation.')
+    ).toBeInTheDocument();
+
+    // Send a patient message and verify Chat History updates immediately
+    sendChatMessage({
+      ownerUserId: userSess.userId,
+      profileId,
+      providerId: 'doc-sync-1',
+      providerName: 'Dr. Kavita Nair',
+      senderRole: 'patient',
+      senderName: 'Meera Joshi',
+      body: 'Hello doctor, are evening slots open?',
+    });
+
+    expect(await screen.findByText('Dr. Kavita Nair')).toBeInTheDocument();
+    expect(screen.getByText(/Hello doctor, are evening slots open\?/)).toBeInTheDocument();
+
+    // Open thread from bottom Chat History
+    fireEvent.click(screen.getByRole('button', { name: 'Message / Chat' }));
+    expect(screen.getByTestId('provider-chat-doc-sync-1')).toBeInTheDocument();
+
+    // Doctor sends reply -> open chat panel reloads immediately without manual refresh
+    sendChatMessage({
+      ownerUserId: userSess.userId,
+      profileId,
+      providerId: 'doc-sync-1',
+      providerName: 'Dr. Kavita Nair',
+      senderRole: 'provider',
+      senderName: 'Dr. Kavita Nair',
+      body: 'Yes, 6:00 PM is available today.',
+    });
+
+    expect(await screen.findByText('Yes, 6:00 PM is available today.')).toBeInTheDocument();
+
+    // Cross-tab storage event also triggers immediate reload
+    const existingRaw = window.localStorage.getItem(CHAT_STORAGE_KEY) ?? '[]';
+    const existing = JSON.parse(existingRaw) as Array<Record<string, unknown>>;
+    const externalMsg = {
+      ...existing[0],
+      id: 'cross-tab-msg-1',
+      senderRole: 'provider',
+      senderName: 'Dr. Kavita Nair',
+      body: 'Cross-tab instant update verified.',
+      detectedProposals: [],
+      proposalDecisions: [],
+      createdAt: new Date(Date.now() + 2000).toISOString(),
+      updatedAt: new Date(Date.now() + 2000).toISOString(),
+    };
+    window.localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify([...existing, externalMsg]));
+    window.dispatchEvent(new StorageEvent('storage', { key: CHAT_STORAGE_KEY }));
+
+    expect(await screen.findByText('Cross-tab instant update verified.')).toBeInTheDocument();
   });
 });

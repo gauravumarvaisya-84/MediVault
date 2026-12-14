@@ -517,6 +517,72 @@ export interface AbdmGatewayResult {
   status: 'connected' | 'unconfigured' | 'unavailable';
 }
 
+export async function fetchVercelDirectoryListings(options: {
+  query?: string;
+  centerLat: number;
+  centerLon: number;
+  fetchFn?: typeof fetch;
+}): Promise<HealthcareListing[]> {
+  const fetchFn = options.fetchFn ?? fetch;
+  try {
+    const q = (options.query ?? '').trim();
+    const res = await fetchFn(
+      `/api/doctors/directory${q ? `?q=${encodeURIComponent(q)}` : ''}`,
+      { headers: { Accept: 'application/json' } }
+    );
+    if (!res.ok) return [];
+    const data = (await res.json()) as {
+      doctors?: Array<{
+        id: string;
+        owner_user_id: string;
+        full_name: string;
+        specialty: string;
+        clinic_name: string;
+        clinic_address: string;
+        city: string;
+        lat: number | null;
+        lon: number | null;
+        clinic_contact: string | null;
+        email: string | null;
+        verification_status: string;
+      }>;
+    };
+    const rawListings: HealthcareListing[] = (data.doctors ?? []).map((doc) => {
+      const lat = typeof doc.lat === 'number' ? doc.lat : options.centerLat;
+      const lon = typeof doc.lon === 'number' ? doc.lon : options.centerLon;
+      return {
+        id: doc.id,
+        osmType: 'node',
+        osmId: 0,
+        registeredProviderId: doc.id,
+        name: doc.full_name,
+        category: 'doctor' as ProviderCategory,
+        specialty: doc.specialty,
+        address: [doc.clinic_name, doc.clinic_address, doc.city].filter(Boolean).join(', '),
+        phone: doc.clinic_contact ?? undefined,
+        email: doc.email ?? undefined,
+        lat,
+        lon,
+        distanceKm: 0,
+        trustLabel:
+          doc.verification_status === 'credential_verified'
+            ? 'credential_verified'
+            : 'provider_registered',
+        confirmationStatus: 'unconfirmed',
+        source: 'Medix Provider',
+        verificationStatus:
+          doc.verification_status === 'credential_verified'
+            ? 'credential_verified'
+            : 'registered',
+        stockAvailabilityKnown: true,
+      };
+    });
+    return recalculateListingDistances(rawListings, options.centerLat, options.centerLon);
+  } catch {
+    return [];
+  }
+}
+
 export async function fetchAbdmDirectoryListings(options: {
   query: string;
   centerLat: number;
@@ -848,7 +914,7 @@ export function findMatchingRegisteredListings(options: {
     if (hasCoords && distanceKm > maxKm) {
       continue;
     }
-    if (!hasCoords && !cityMatchesArea) {
+    if (!hasCoords && cityLower.length > 0 && !cityMatchesArea) {
       continue;
     }
 
@@ -971,10 +1037,16 @@ export function filterHealthcareListings(
     }
     if (!searchLower) return true;
 
-    const haystack = [item.name, item.specialty ?? '', item.address ?? '']
+    const haystack = [
+      item.name,
+      item.category,
+      item.specialty ?? '',
+      item.address ?? '',
+    ]
       .join(' ')
       .toLowerCase();
-    return haystack.includes(searchLower);
+    const tokens = searchLower.split(/\s+/).filter(Boolean);
+    return tokens.every((tok) => haystack.includes(tok));
   });
 }
 

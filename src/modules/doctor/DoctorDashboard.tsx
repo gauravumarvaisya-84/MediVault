@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Calendar,
   CalendarCheck,
@@ -29,7 +29,7 @@ import {
   updateAppointmentByProvider,
 } from '../appointments/appointmentService';
 import { useAuth } from '../auth/AuthContext';
-import { listChatThreadsForProvider } from '../chat/chatService';
+import { listChatThreadsForProvider, subscribeToChatUpdates } from '../chat/chatService';
 import { ProviderChatPanel } from '../chat/ProviderChatPanel';
 import { getLocalIsoDate } from '../reminders/reminderService';
 import { SettingsView } from '../settings/SettingsView';
@@ -113,6 +113,10 @@ export function DoctorDashboard() {
   const [slotTimeInput, setSlotTimeInput] = useState('10:30');
   const [slotStatusInput, setSlotStatusInput] = useState<'available' | 'blocked'>('available');
   const [slotNoteInput, setSlotNoteInput] = useState('');
+
+  useEffect(() => {
+    return subscribeToChatUpdates(() => setRefreshTick((n) => n + 1));
+  }, []);
 
   const appointments = useMemo(() => {
     if (!doctor) return [];

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CalendarCheck,
   CalendarPlus,
@@ -16,6 +16,8 @@ import {
   dismissChatProposal,
   listChatMessagesForProviderThread,
   sendChatMessage,
+  subscribeToChatUpdates,
+  syncRemoteChatMessages,
 } from './chatService';
 
 interface ProviderChatPanelProps {
@@ -49,11 +51,30 @@ export function ProviderChatPanel({
   const [draft, setDraft] = useState('');
   const [refreshTick, setRefreshTick] = useState(0);
   const [errorText, setErrorText] = useState<string | null>(null);
+  const threadRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const unsub = subscribeToChatUpdates(() => setRefreshTick((n) => n + 1));
+    void syncRemoteChatMessages(ownerUserId, profileId, providerId);
+    const interval = window.setInterval(() => {
+      void syncRemoteChatMessages(ownerUserId, profileId, providerId);
+    }, 1500);
+    return () => {
+      unsub();
+      window.clearInterval(interval);
+    };
+  }, [ownerUserId, profileId, providerId]);
 
   const messages = useMemo(() => {
     void refreshTick;
     return listChatMessagesForProviderThread(ownerUserId, profileId, providerId);
   }, [ownerUserId, profileId, providerId, refreshTick]);
+
+  useEffect(() => {
+    if (threadRef.current) {
+      threadRef.current.scrollTop = threadRef.current.scrollHeight;
+    }
+  }, [messages.length]);
 
   const safeEmail = sanitizeMailtoEmail(providerEmail);
 
@@ -148,7 +169,7 @@ export function ProviderChatPanel({
         {t('chat.privacyNotice')}
       </p>
 
-      <div className="mv-chat-thread" role="log" aria-live="polite">
+      <div ref={threadRef} className="mv-chat-thread" role="log" aria-live="polite">
         {messages.length === 0 ? (
           <div className="mv-empty-state">
             <p className="mv-help-text" style={{ marginBottom: 0 }}>

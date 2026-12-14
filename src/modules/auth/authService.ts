@@ -227,6 +227,26 @@ export async function registerAccount(input: {
 
   users.push(newUser);
   persistUsersAndMirror(users, null);
+
+  if (typeof fetch === 'function') {
+    try {
+      await fetch('/api/auth/register', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          displayName,
+          email,
+          mobile,
+          password,
+          role,
+        }),
+      });
+    } catch {
+      // Graceful offline/local fallback
+    }
+  }
+
   ensureRoleWorkspace(newUser);
   return issueSessionAndPersist(newUser, users);
 }
@@ -271,6 +291,19 @@ export async function signInAccount(input: {
   const userRole: AccountRole = user.role ?? 'user';
   if (input.expectedRole && userRole !== input.expectedRole) {
     throw new AuthError('ROLE_MISMATCH');
+  }
+
+  if (typeof fetch === 'function') {
+    try {
+      await fetch('/api/auth/login', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      });
+    } catch {
+      // Graceful offline/local fallback
+    }
   }
 
   ensureRoleWorkspace({ ...user, role: userRole });
@@ -450,6 +483,14 @@ export function restoreSession(): AuthSession | null {
 export function signOutAccount(): void {
   verifiedAdminSessionIdInMemory = null;
   removeKey(STORAGE_KEYS.session);
+  if (typeof fetch === 'function') {
+    void fetch('/api/auth/session', {
+      method: 'DELETE',
+      credentials: 'same-origin',
+    }).catch(() => {
+      // Graceful offline/local fallback
+    });
+  }
   void saveAuthSnapshotToDb({
     users: readAllUsers(),
     session: null,

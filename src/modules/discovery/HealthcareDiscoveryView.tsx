@@ -25,6 +25,10 @@ import {
 } from '../../core/security/urlSafety';
 import { AccessibleButton } from '../../shared/components/AccessibleButton';
 import { useAuth } from '../auth/AuthContext';
+import {
+  listChatThreadsForProfile,
+  subscribeToChatUpdates,
+} from '../chat/chatService';
 import { ProviderChatPanel } from '../chat/ProviderChatPanel';
 import {
   ABDM_HPR_SEARCH_URL,
@@ -42,6 +46,7 @@ import {
   estimateTravelTimeMinutes,
   fetchAbdmDirectoryListings,
   fetchNearbyHealthcareFromOsm,
+  fetchVercelDirectoryListings,
   filterHealthcareListings,
   findMatchingRegisteredListings,
   geocodeAddressWithProvider,
@@ -109,6 +114,8 @@ export function HealthcareDiscoveryView({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [selectedListingId, setSelectedListingId] = useState<string | null>(null);
   const [chatListing, setChatListing] = useState<HealthcareListing | null>(null);
+  const [chatRefreshTick, setChatRefreshTick] = useState(0);
+  const [activeHistoryProviderId, setActiveHistoryProviderId] = useState<string | null>(null);
 
   // Selected Medix doctor profile modal/card
   const [profileListing, setProfileListing] = useState<HealthcareListing | null>(null);
@@ -137,6 +144,16 @@ export function HealthcareDiscoveryView({
   useEffect(() => {
     setRadiusMeters(initialRadiusMeters);
   }, [initialRadiusMeters]);
+
+  useEffect(() => {
+    return subscribeToChatUpdates(() => setChatRefreshTick((n) => n + 1));
+  }, []);
+
+  const chatHistoryThreads = useMemo(() => {
+    if (!session || !activeProfile) return [];
+    void chatRefreshTick;
+    return listChatThreadsForProfile(session.userId, activeProfile.id);
+  }, [session, activeProfile, chatRefreshTick]);
 
   function mapDiscoveryError(error: unknown): string {
     if (error instanceof DiscoveryServiceError) {
@@ -167,7 +184,11 @@ export function HealthcareDiscoveryView({
     });
 
     try {
-      const [abdmResult, osmListings] = await Promise.all([
+      const [vercelListings, abdmResult, osmListings] = await Promise.all([
+        fetchVercelDirectoryListings({
+          centerLat: distanceOrigin.lat,
+          centerLon: distanceOrigin.lon,
+        }),
         fetchAbdmDirectoryListings({
           query: label.split(',')[0].trim() || label,
           centerLat: distanceOrigin.lat,
@@ -176,9 +197,10 @@ export function HealthcareDiscoveryView({
         }),
         fetchNearbyHealthcareFromOsm(lat, lon, radius),
       ]);
+      const combinedMedix = mergeAndDeduplicateDiscoveryListings(mvListings, vercelListings);
       const externalMerged = [...abdmResult.listings, ...osmListings];
       const merged = recalculateListingDistances(
-        mergeAndDeduplicateDiscoveryListings(mvListings, externalMerged),
+        mergeAndDeduplicateDiscoveryListings(combinedMedix, externalMerged),
         distanceOrigin.lat,
         distanceOrigin.lon
       );
@@ -1037,6 +1059,77 @@ export function HealthcareDiscoveryView({
           <div className="mv-stack">{filteredListings.map(renderListingCard)}</div>
         )}
       </section>
+
+      {session && activeProfile ? (
+        <section
+          className="mv-card mv-stack"
+          aria-labelledby="discovery-chat-history-title"
+          data-testid="discovery-chat-history"
+        >
+          <div className="mv-row">
+            <div>
+              <h2 id="discovery-chat-history-title" className="mv-section-title">
+                <span className="mv-brand">
+                  <MessageSquare size={20} aria-hidden="true" />
+                  <span>{t('chat.historyTitle')}</span>
+                </span>
+              </h2>
+              <p className="mv-help-text" style={{ marginBottom: 0 }}>
+                {t('chat.historyHelp')}
+              </p>
+            </div>
+            <span className="mv-badge">{chatHistoryThreads.length}</span>
+          </div>
+
+          {chatHistoryThreads.length === 0 ? (
+            <div className="mv-empty-state">{t('chat.historyEmpty')}</div>
+          ) : (
+            <div className="mv-stack">
+              {chatHistoryThreads.map((thread) => {
+                const isExpanded = activeHistoryProviderId === thread.providerId;
+                return (
+                  <article key={thread.providerId} className="mv-card-tint mv-stack">
+                    <div className="mv-row">
+                      <div>
+                        <strong>{thread.providerName}</strong>
+                        <div style={{ fontSize: '0.82rem', color: 'var(--mv-text-secondary)' }}>
+                          {thread.lastMessage.senderName}: {thread.lastMessage.body}
+                        </div>
+                      </div>
+                      <div className="mv-button-group">
+                        <span className="mv-badge mv-badge-muted">
+                          {t('chat.historyMessagesCount', { count: thread.messages.length })}
+                        </span>
+                        <AccessibleButton
+                          variant={isExpanded ? 'primary' : 'default'}
+                          icon={<MessageSquare size={16} />}
+                          label={isExpanded ? t('common.cancel') : t('chat.openChatButton')}
+                          onClick={() =>
+                            setActiveHistoryProviderId(isExpanded ? null : thread.providerId)
+                          }
+                        />
+                      </div>
+                    </div>
+
+                    {isExpanded ? (
+                      <ProviderChatPanel
+                        ownerUserId={session.userId}
+                        profileId={activeProfile.id}
+                        providerId={thread.providerId}
+                        providerName={thread.providerName}
+                        viewerRole="patient"
+                        viewerDisplayName={activeProfile.fullName}
+                        onClose={() => setActiveHistoryProviderId(null)}
+                        onCalendarUpdated={onScheduleAddedFromChat}
+                      />
+                    ) : null}
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      ) : null}
     </div>
   );
 }

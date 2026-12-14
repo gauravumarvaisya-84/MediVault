@@ -37,8 +37,63 @@ export class ChatServiceError extends Error {
 }
 
 const chatStore = createProfileScopedStore<ChatMessageRecord>('chat_messages');
-const CHAT_STORAGE_KEY = `${STORAGE_KEYS.scopedRecordsPrefix}chat_messages`;
+export const CHAT_STORAGE_KEY = `${STORAGE_KEYS.scopedRecordsPrefix}chat_messages`;
+export const CHAT_UPDATED_EVENT = 'medivault:chat-updated';
+const CHAT_SYNC_CHANNEL = 'medivault_chat_sync';
 const MAX_MESSAGE_LENGTH = 1000;
+
+function notifyChatUpdated(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(CHAT_UPDATED_EVENT));
+  }
+  if (typeof BroadcastChannel !== 'undefined') {
+    try {
+      const channel = new BroadcastChannel(CHAT_SYNC_CHANNEL);
+      channel.postMessage({ type: 'chat_updated', at: Date.now() });
+      channel.close();
+    } catch {
+      // Ignore BroadcastChannel errors in restricted contexts
+    }
+  }
+}
+
+export function subscribeToChatUpdates(onUpdate: () => void): () => void {
+  if (typeof window === 'undefined') {
+    return () => {};
+  }
+
+  const handleCustomUpdate = () => onUpdate();
+  const handleStorage = (event: StorageEvent) => {
+    if (event.key === null || event.key === CHAT_STORAGE_KEY) {
+      onUpdate();
+    }
+  };
+
+  window.addEventListener(CHAT_UPDATED_EVENT, handleCustomUpdate);
+  window.addEventListener('storage', handleStorage);
+
+  let channel: BroadcastChannel | null = null;
+  if (typeof BroadcastChannel !== 'undefined') {
+    try {
+      channel = new BroadcastChannel(CHAT_SYNC_CHANNEL);
+      channel.onmessage = () => onUpdate();
+    } catch {
+      channel = null;
+    }
+  }
+
+  return () => {
+    window.removeEventListener(CHAT_UPDATED_EVENT, handleCustomUpdate);
+    window.removeEventListener('storage', handleStorage);
+    if (channel) {
+      try {
+        channel.close();
+      } catch {
+        // Ignore close errors
+      }
+    }
+  };
+}
 
 function sanitizePlainMessage(raw: string): string {
   return raw.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim();
@@ -53,6 +108,40 @@ export function listChatMessagesForProviderThread(
     .listForProfile(ownerUserId, profileId)
     .filter((m) => m.providerId === providerId)
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+
+export interface PatientChatThread {
+  providerId: string;
+  providerName: string;
+  messages: ChatMessageRecord[];
+  lastMessage: ChatMessageRecord;
+  lastUpdatedAt: string;
+}
+
+export function listChatThreadsForProfile(
+  ownerUserId: string,
+  profileId: string
+): PatientChatThread[] {
+  const all = chatStore.listForProfile(ownerUserId, profileId);
+  const grouped = new Map<string, ChatMessageRecord[]>();
+  for (const msg of all) {
+    const arr = grouped.get(msg.providerId) ?? [];
+    arr.push(msg);
+    grouped.set(msg.providerId, arr);
+  }
+  const threads: PatientChatThread[] = [];
+  for (const [providerId, msgs] of grouped) {
+    msgs.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    const lastMessage = msgs[msgs.length - 1];
+    threads.push({
+      providerId,
+      providerName: lastMessage.providerName || 'Provider',
+      messages: msgs,
+      lastMessage,
+      lastUpdatedAt: lastMessage.createdAt,
+    });
+  }
+  return threads.sort((a, b) => b.lastUpdatedAt.localeCompare(a.lastUpdatedAt));
 }
 
 export interface ProviderInboxThread {
@@ -125,7 +214,87 @@ export function sendChatMessage(input: {
     updatedAt: now,
   };
 
-  return chatStore.saveForProfile(input.ownerUserId, input.profileId, record);
+  const saved = chatStore.saveForProfile(input.ownerUserId, input.profileId, record);
+  notifyChatUpdated();
+
+  if (typeof fetch === 'function') {
+    void fetch('/api/chat/messages', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        profileId: input.profileId,
+        providerId: input.providerId,
+        providerName: input.providerName,
+        senderRole: input.senderRole,
+        senderName: record.senderName,
+        body: cleaned,
+      }),
+    }).catch(() => {
+      // Graceful offline/local fallback when /api/chat/messages is unavailable
+    });
+  }
+
+  return saved;
+}
+
+export async function syncRemoteChatMessages(
+  ownerUserId: string,
+  profileId: string,
+  providerId: string
+): Promise<void> {
+  if (typeof fetch !== 'function') return;
+  try {
+    const res = await fetch(
+      `/api/chat/messages?profileId=${encodeURIComponent(profileId)}&providerId=${encodeURIComponent(providerId)}`,
+      { method: 'GET', credentials: 'same-origin' }
+    );
+    if (!res.ok) return;
+    const data = (await res.json()) as {
+      messages?: Array<{
+        id: string;
+        owner_user_id: string;
+        profile_id: string;
+        provider_id: string;
+        provider_name: string;
+        sender_role: ChatSenderRole;
+        sender_name: string;
+        body: string;
+        created_at: string;
+      }>;
+    };
+    const remote = data.messages ?? [];
+    if (remote.length === 0) return;
+
+    const existingIds = new Set(
+      chatStore.listForProfile(ownerUserId, profileId).map((m) => m.id)
+    );
+    let added = false;
+    for (const row of remote) {
+      if (existingIds.has(row.id)) continue;
+      const proposals = parseChatMessageForScheduleProposals(row.body);
+      chatStore.saveForProfile(ownerUserId, profileId, {
+        id: row.id,
+        ownerUserId,
+        profileId,
+        providerId: row.provider_id,
+        providerName: row.provider_name,
+        senderRole: row.sender_role,
+        senderName: row.sender_name,
+        body: row.body,
+        detectedProposals: proposals,
+        proposalDecisions: proposals.map(() => 'pending'),
+        createdAt: row.created_at,
+        updatedAt: row.created_at,
+      });
+      added = true;
+    }
+    if (added) {
+      notifyChatUpdated();
+    }
+  } catch {
+    // Graceful no-op when offline or unauthenticated
+  }
 }
 
 export function acceptChatProposalToCalendar(input: {
@@ -167,11 +336,13 @@ export function acceptChatProposalToCalendar(input: {
 
   const nextDecisions = [...msg.proposalDecisions];
   nextDecisions[input.proposalIndex] = 'added';
-  return chatStore.saveForProfile(input.ownerUserId, input.profileId, {
+  const saved = chatStore.saveForProfile(input.ownerUserId, input.profileId, {
     ...msg,
     proposalDecisions: nextDecisions,
     updatedAt: new Date().toISOString(),
   });
+  notifyChatUpdated();
+  return saved;
 }
 
 export function dismissChatProposal(input: {
@@ -190,16 +361,22 @@ export function dismissChatProposal(input: {
   }
   const nextDecisions = [...msg.proposalDecisions];
   nextDecisions[input.proposalIndex] = 'dismissed';
-  return chatStore.saveForProfile(input.ownerUserId, input.profileId, {
+  const saved = chatStore.saveForProfile(input.ownerUserId, input.profileId, {
     ...msg,
     proposalDecisions: nextDecisions,
     updatedAt: new Date().toISOString(),
   });
+  notifyChatUpdated();
+  return saved;
 }
 
 export function deleteAllChatMessagesForProfile(
   ownerUserId: string,
   profileId: string
 ): number {
-  return chatStore.deleteAllForProfile(ownerUserId, profileId);
+  const removed = chatStore.deleteAllForProfile(ownerUserId, profileId);
+  if (removed > 0) {
+    notifyChatUpdated();
+  }
+  return removed;
 }

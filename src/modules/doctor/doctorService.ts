@@ -224,6 +224,30 @@ export function syncDoctorsToProviderDirectory(doctors: DoctorAccountRecord[]): 
   }));
 
   writeJson(REGISTERED_PROVIDERS_KEY, [...existingExternal, ...projected]);
+
+  if (typeof fetch === 'function' && doctors.length > 0) {
+    for (const doc of doctors) {
+      void fetch('/api/doctors/directory', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: doc.id,
+          fullName: doc.fullName,
+          specialty: doc.specialty,
+          clinicName: doc.clinicName,
+          clinicAddress: doc.clinicAddress,
+          city: doc.city,
+          lat: doc.lat,
+          lon: doc.lon,
+          clinicContact: doc.clinicContact || doc.mobile,
+          email: doc.email,
+        }),
+      }).catch(() => {
+        // Graceful no-op when offline or in local-only mode
+      });
+    }
+  }
 }
 
 export function getDoctorByOwnerUserId(ownerUserId: string): DoctorAccountRecord | null {
