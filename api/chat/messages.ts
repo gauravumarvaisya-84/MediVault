@@ -51,11 +51,13 @@ export default async function handler(req: NodeApiRequest, res: NodeApiResponse)
     const providerId = url.searchParams.get('providerId')?.trim() || '';
 
     const rows =
-      scope === 'provider' && session.role === 'doctor' && providerId
+      scope === 'provider' && session.role === 'doctor'
         ? await sql`
             SELECT id, owner_user_id, profile_id, provider_id, provider_name, sender_role, sender_name, body, created_at
             FROM medix_chat_messages
-            WHERE provider_id = ${providerId}
+            WHERE (${providerId} <> '' AND (provider_id = ${providerId} OR provider_id = ${`mv:${providerId}`}))
+               OR provider_id IN (SELECT id FROM medix_doctors WHERE owner_user_id = ${session.userId})
+               OR provider_id IN (SELECT ('mv:' || id) FROM medix_doctors WHERE owner_user_id = ${session.userId})
             ORDER BY created_at ASC
           `
         : providerId

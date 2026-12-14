@@ -83,7 +83,7 @@ export default async function handler(req: NodeApiRequest, res: NodeApiResponse)
     const clinicContact = typeof body.clinicContact === 'string' ? body.clinicContact.trim() || null : null;
     const email = typeof body.email === 'string' ? body.email.trim() || session.email : session.email;
 
-    await sql`
+    const saved = await sql`
       INSERT INTO medix_doctors (
         id, owner_user_id, full_name, specialty, clinic_name, clinic_address, city, lat, lon, clinic_contact, email
       )
@@ -101,9 +101,10 @@ export default async function handler(req: NodeApiRequest, res: NodeApiResponse)
         clinic_contact = EXCLUDED.clinic_contact,
         email = EXCLUDED.email,
         updated_at = NOW()
+      RETURNING id
     `;
 
-    res.status(200).json({ saved: true, id });
+    res.status(200).json({ saved: true, id: (saved[0]?.id as string | undefined) ?? id });
     return;
   }
 

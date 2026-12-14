@@ -153,9 +153,16 @@ export interface ProviderInboxThread {
   lastUpdatedAt: string;
 }
 
+const discoveredProviderIdsByDoctor = new Map<string, Set<string>>();
+
 export function listChatThreadsForProvider(providerId: string): ProviderInboxThread[] {
+  const discovered = discoveredProviderIdsByDoctor.get(providerId);
+  const mvId = `mv:${providerId}`;
   const all = readJson<ChatMessageRecord[]>(CHAT_STORAGE_KEY, []).filter(
-    (m) => m.providerId === providerId
+    (m) =>
+      m.providerId === providerId ||
+      m.providerId === mvId ||
+      (discovered ? discovered.has(m.providerId) : false)
   );
   const grouped = new Map<string, ChatMessageRecord[]>();
   for (const msg of all) {
@@ -172,7 +179,7 @@ export function listChatThreadsForProvider(providerId: string): ProviderInboxThr
       ownerUserId: msgs[0].ownerUserId,
       profileId: msgs[0].profileId,
       patientLabel: firstPatientMsg?.senderName || 'Patient',
-      providerId,
+      providerId: msgs[0].providerId,
       messages: msgs,
       lastUpdatedAt: msgs[msgs.length - 1].createdAt,
     });
@@ -322,11 +329,21 @@ export async function syncRemoteProviderChatThreads(providerId: string): Promise
     const remote = data.messages ?? [];
     if (remote.length === 0) return;
 
+    let discovered = discoveredProviderIdsByDoctor.get(providerId);
+    if (!discovered) {
+      discovered = new Set<string>();
+      discoveredProviderIdsByDoctor.set(providerId, discovered);
+    }
+
     const existingIds = new Set(
       readJson<ChatMessageRecord[]>(CHAT_STORAGE_KEY, []).map((m) => m.id)
     );
     let added = false;
     for (const row of remote) {
+      if (row.provider_id && !discovered.has(row.provider_id)) {
+        discovered.add(row.provider_id);
+        added = true;
+      }
       if (existingIds.has(row.id)) continue;
       const proposals = parseChatMessageForScheduleProposals(row.body);
       chatStore.saveForProfile(row.owner_user_id, row.profile_id, {

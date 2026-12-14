@@ -761,10 +761,10 @@ export function DoctorDashboard() {
                 if (!activeThread) return null;
                 return (
                   <ProviderChatPanel
-                    key={`${activeThread.ownerUserId}-${activeThread.profileId}`}
+                    key={`${activeThread.ownerUserId}-${activeThread.profileId}-${activeThread.providerId}`}
                     ownerUserId={activeThread.ownerUserId}
                     profileId={activeThread.profileId}
-                    providerId={doctor.id}
+                    providerId={activeThread.providerId}
                     providerName={doctor.fullName}
                     providerEmail={doctor.email}
                     clinicOrAddress={doctor.clinicName}

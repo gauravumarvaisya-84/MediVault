@@ -39,7 +39,9 @@ import { parseChatMessageForScheduleProposals } from '../src/modules/chat/chatSc
 import {
   CHAT_STORAGE_KEY,
   listChatMessagesForProviderThread,
+  listChatThreadsForProvider,
   sendChatMessage,
+  syncRemoteProviderChatThreads,
 } from '../src/modules/chat/chatService';
 import { ProviderChatPanel } from '../src/modules/chat/ProviderChatPanel';
 import { HealthcareDiscoveryView } from '../src/modules/discovery/HealthcareDiscoveryView';
@@ -729,6 +731,38 @@ describe('Stage 12 Medix Architecture & Security Directives', () => {
     expect(session.userId).toBe('remote-user-1');
     expect(session.email).toBe('codematrix@gmail.com');
     expect(restoreSession()?.email).toBe('codematrix@gmail.com');
+    fetchSpy.mockRestore();
+  });
+
+  it('syncs and lists doctor chat threads across mv:-prefixed and canonical remote provider IDs', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          messages: [
+            {
+              id: 'remote-msg-1',
+              owner_user_id: 'patient-1',
+              profile_id: 'prof-1',
+              provider_id: 'mv:canonical-doc-1',
+              provider_name: 'Dr. Remote',
+              sender_role: 'patient',
+              sender_name: 'Aarav',
+              body: 'Need prescription refill',
+              created_at: '2026-12-14T10:00:00.000Z',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    );
+
+    await syncRemoteProviderChatThreads('local-device-doc-id');
+
+    const threads = listChatThreadsForProvider('local-device-doc-id');
+    expect(threads).toHaveLength(1);
+    expect(threads[0].patientLabel).toBe('Aarav');
+    expect(threads[0].providerId).toBe('mv:canonical-doc-1');
+    expect(threads[0].messages[0].body).toBe('Need prescription refill');
     fetchSpy.mockRestore();
   });
 });
