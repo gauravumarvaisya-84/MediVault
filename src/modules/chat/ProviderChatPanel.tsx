@@ -5,6 +5,7 @@ import {
   Mail,
   MessageSquare,
   Send,
+  Smile,
   X,
 } from 'lucide-react';
 import { sanitizeMailtoEmail } from '../../core/security/urlSafety';
@@ -34,6 +35,31 @@ interface ProviderChatPanelProps {
   onCalendarUpdated?: () => void;
 }
 
+function formatRelativeTime(iso: string): string {
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return iso.slice(11, 16);
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 45) return 'Just now';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+  if (diffSec < 86_400) return `${Math.floor(diffSec / 3600)}h ago`;
+  return iso.slice(0, 16).replace('T', ' ');
+}
+
+const QUICK_REPLIES_BY_ROLE: Record<ChatSenderRole, readonly string[]> = {
+  patient: [
+    'Are appointments open today?',
+    'Can I share my reports?',
+    'Thank you, Doctor!',
+  ],
+  provider: [
+    'Follow-up tomorrow at 10:30 AM',
+    'Please share your report folder.',
+    'Take 1 tablet morning and night.',
+  ],
+};
+
+const COMPACT_EMOJIS = ['👍', '🙏', '💊', '📅', '✅', '❤️'] as const;
+
 export function ProviderChatPanel({
   ownerUserId,
   profileId,
@@ -49,19 +75,23 @@ export function ProviderChatPanel({
 }: ProviderChatPanelProps) {
   const { t } = useI18n();
   const [draft, setDraft] = useState('');
+  const [showEmojis, setShowEmojis] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
   const [errorText, setErrorText] = useState<string | null>(null);
   const threadRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const unsub = subscribeToChatUpdates(() => setRefreshTick((n) => n + 1));
-    void syncRemoteChatMessages(ownerUserId, profileId, providerId);
-    const interval = window.setInterval(() => {
+    const syncNow = () => {
       void syncRemoteChatMessages(ownerUserId, profileId, providerId);
-    }, 1500);
+    };
+    syncNow();
+    const interval = window.setInterval(syncNow, 1000);
+    window.addEventListener('focus', syncNow);
     return () => {
       unsub();
       window.clearInterval(interval);
+      window.removeEventListener('focus', syncNow);
     };
   }, [ownerUserId, profileId, providerId]);
 
@@ -177,21 +207,23 @@ export function ProviderChatPanel({
             </p>
           </div>
         ) : (
-          messages.map((msg) => (
-            <article
-              key={msg.id}
-              className={`mv-chat-msg ${
-                msg.senderRole === 'patient'
-                  ? 'mv-chat-msg-patient'
-                  : 'mv-chat-msg-provider'
-              }`}
-            >
-              <div className="mv-row" style={{ gap: '0.75rem' }}>
-                <strong style={{ fontSize: '0.85rem' }}>{msg.senderName}</strong>
-                <span style={{ fontSize: '0.75rem', color: 'var(--mv-text-secondary)' }}>
-                  {msg.createdAt.slice(0, 16).replace('T', ' ')}
-                </span>
-              </div>
+          messages.map((msg) => {
+            const isSelf = msg.senderRole === viewerRole;
+            return (
+              <article
+                key={msg.id}
+                className={`mv-chat-msg ${isSelf ? 'mv-chat-msg-self' : 'mv-chat-msg-peer'} ${
+                  msg.senderRole === 'patient'
+                    ? 'mv-chat-msg-patient'
+                    : 'mv-chat-msg-provider'
+                }`}
+              >
+                <div className="mv-row" style={{ gap: '0.75rem' }}>
+                  <strong style={{ fontSize: '0.85rem' }}>{msg.senderName}</strong>
+                  <span style={{ fontSize: '0.74rem', color: 'var(--mv-text-secondary)' }}>
+                    {formatRelativeTime(msg.createdAt)}
+                  </span>
+                </div>
               <div style={{ whiteSpace: 'pre-wrap' }}>{msg.body}</div>
 
               {msg.detectedProposals.map((proposal, idx) => {
@@ -241,9 +273,59 @@ export function ProviderChatPanel({
                 );
               })}
             </article>
-          ))
+            );
+          })
         )}
       </div>
+
+      <div className="mv-chat-quick-bar" aria-label="Quick replies">
+        {QUICK_REPLIES_BY_ROLE[viewerRole].map((reply) => (
+          <button
+            key={reply}
+            type="button"
+            className="mv-chat-chip"
+            onClick={() => {
+              setErrorText(null);
+              sendChatMessage({
+                ownerUserId,
+                profileId,
+                providerId,
+                providerName,
+                senderRole: viewerRole,
+                senderName: viewerDisplayName,
+                body: reply,
+              });
+              setRefreshTick((n) => n + 1);
+            }}
+          >
+            {reply}
+          </button>
+        ))}
+        <button
+          type="button"
+          className="mv-chat-chip"
+          aria-label="Toggle emoji bar"
+          aria-expanded={showEmojis}
+          onClick={() => setShowEmojis((v) => !v)}
+        >
+          <Smile size={14} style={{ verticalAlign: 'middle' }} aria-hidden="true" />
+        </button>
+      </div>
+
+      {showEmojis ? (
+        <div className="mv-chat-quick-bar" aria-label="Emoji shortcuts">
+          {COMPACT_EMOJIS.map((emoji) => (
+            <button
+              key={emoji}
+              type="button"
+              className="mv-chat-chip"
+              onClick={() => setDraft((prev) => `${prev}${emoji}`)}
+            >
+              {emoji}
+            </button>
+          ))}
+        </div>
+      ) : null}
 
       {errorText ? (
         <div className="mv-alert-error" role="alert">

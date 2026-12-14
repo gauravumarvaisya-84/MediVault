@@ -116,6 +116,8 @@ export function DoctorDashboard() {
   const [slotTimeInput, setSlotTimeInput] = useState('10:30');
   const [slotStatusInput, setSlotStatusInput] = useState<'available' | 'blocked'>('available');
   const [slotNoteInput, setSlotNoteInput] = useState('');
+  const [selectedChatKey, setSelectedChatKey] = useState<string | null>(null);
+  const [chatSearchQuery, setChatSearchQuery] = useState('');
   const slideTrackRef = useRef<HTMLDivElement | null>(null);
   const [cloudSharedReports, setCloudSharedReports] = useState<
     Array<{
@@ -694,22 +696,86 @@ export function DoctorDashboard() {
         {chatThreads.length === 0 ? (
           <div className="mv-empty-state">{t('chat.doctorInboxEmpty')}</div>
         ) : (
-          <div className="mv-stack">
-            {chatThreads.map((thread) => (
-              <ProviderChatPanel
-                key={`${thread.ownerUserId}-${thread.profileId}`}
-                ownerUserId={thread.ownerUserId}
-                profileId={thread.profileId}
-                providerId={doctor.id}
-                providerName={doctor.fullName}
-                providerEmail={doctor.email}
-                clinicOrAddress={doctor.clinicName}
-                phone={doctor.clinicContact}
-                viewerRole="provider"
-                viewerDisplayName={doctor.fullName}
-                onCalendarUpdated={() => setRefreshTick((n) => n + 1)}
+          <div className="mv-doc-chat-split">
+            <div className="mv-doc-chat-threads" role="listbox" aria-label="Patient Chat Threads">
+              <input
+                type="search"
+                className="mv-input"
+                placeholder="Search patient chats..."
+                aria-label="Search patient chats"
+                value={chatSearchQuery}
+                onChange={(e) => setChatSearchQuery(e.target.value)}
               />
-            ))}
+              {chatThreads
+                .filter((th) => {
+                  const q = chatSearchQuery.trim().toLowerCase();
+                  if (!q) return true;
+                  const last = th.messages[th.messages.length - 1]?.body ?? '';
+                  return (
+                    th.patientLabel.toLowerCase().includes(q) ||
+                    last.toLowerCase().includes(q)
+                  );
+                })
+                .map((thread) => {
+                const threadKey = `${thread.ownerUserId}-${thread.profileId}`;
+                const activeThread =
+                  selectedChatKey === threadKey ||
+                  (!selectedChatKey && chatThreads[0] && `${chatThreads[0].ownerUserId}-${chatThreads[0].profileId}` === threadKey);
+                const lastMsg = thread.messages[thread.messages.length - 1];
+                return (
+                  <button
+                    key={threadKey}
+                    type="button"
+                    className="mv-doc-chat-thread-btn"
+                    data-active={activeThread ? 'true' : 'false'}
+                    onClick={() => setSelectedChatKey(threadKey)}
+                  >
+                    <div className="mv-row" style={{ gap: '0.4rem' }}>
+                      <strong style={{ fontSize: '0.9rem' }}>{thread.patientLabel}</strong>
+                      <span className="mv-badge mv-badge-muted">{thread.messages.length}</span>
+                    </div>
+                    {lastMsg ? (
+                      <span
+                        style={{
+                          fontSize: '0.8rem',
+                          color: 'var(--mv-text-secondary)',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {lastMsg.body}
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="mv-doc-chat-pane">
+              {(() => {
+                const activeThread =
+                  chatThreads.find(
+                    (th) => `${th.ownerUserId}-${th.profileId}` === selectedChatKey
+                  ) ?? chatThreads[0];
+                if (!activeThread) return null;
+                return (
+                  <ProviderChatPanel
+                    key={`${activeThread.ownerUserId}-${activeThread.profileId}`}
+                    ownerUserId={activeThread.ownerUserId}
+                    profileId={activeThread.profileId}
+                    providerId={doctor.id}
+                    providerName={doctor.fullName}
+                    providerEmail={doctor.email}
+                    clinicOrAddress={doctor.clinicName}
+                    phone={doctor.clinicContact}
+                    viewerRole="provider"
+                    viewerDisplayName={doctor.fullName}
+                    onCalendarUpdated={() => setRefreshTick((n) => n + 1)}
+                  />
+                );
+              })()}
+            </div>
           </div>
         )}
       </section>

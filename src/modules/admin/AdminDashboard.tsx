@@ -187,62 +187,99 @@ export function AdminDashboard() {
 
         {/* 1. Overview & System Health */}
         {activeTab === 'overview' && (
-          <section className="mv-card mv-stack" aria-label="Overview and System Health">
-            <h2 className="mv-section-title">Overview & System Health</h2>
-            <p className="mv-help-text" style={{ marginBottom: 0 }}>
-              Aggregate platform counts only — private patient report files and medicines remain isolated.
-            </p>
-            <div className="mv-kpi-grid">
-              <button
-                type="button"
-                className="mv-kpi-card"
-                onClick={() => setActiveTab('users')}
-              >
-                <span className="mv-kpi-value">{health.totalUsers}</span>
-                <span className="mv-kpi-label">Users</span>
-              </button>
-              <button
-                type="button"
-                className="mv-kpi-card"
-                onClick={() => setActiveTab('verification')}
-              >
-                <span className="mv-kpi-value">{health.totalDoctors}</span>
-                <span className="mv-kpi-label">Doctors</span>
-              </button>
-              <button
-                type="button"
-                className="mv-kpi-card"
-                onClick={() => setActiveTab('verification')}
-              >
-                <span className="mv-kpi-value">{health.pendingDoctors}</span>
-                <span className="mv-kpi-label">Pending Review</span>
-              </button>
-              <button
-                type="button"
-                className="mv-kpi-card"
-                onClick={() => setActiveTab('verification')}
-              >
-                <span className="mv-kpi-value">{health.verifiedDoctors}</span>
-                <span className="mv-kpi-label">Verified Doctors</span>
-              </button>
-              <button
-                type="button"
-                className="mv-kpi-card"
-                onClick={() => setActiveTab('listings')}
-              >
-                <span className="mv-kpi-value">{health.pendingCorrections}</span>
-                <span className="mv-kpi-label">Pending Corrections</span>
-              </button>
-              <button
-                type="button"
-                className="mv-kpi-card"
-                onClick={() => setActiveTab('complaints')}
-              >
-                <span className="mv-kpi-value">{health.openComplaints}</span>
-                <span className="mv-kpi-label">Open Complaints</span>
-              </button>
-            </div>
-          </section>
+          <div className="mv-stack">
+            <section className="mv-card mv-stack" aria-label="Overview and System Health">
+              <div className="mv-row">
+                <div>
+                  <h2 className="mv-section-title" style={{ marginBottom: 0 }}>
+                    Overview & System Health
+                  </h2>
+                  <p className="mv-help-text" style={{ marginBottom: 0 }}>
+                    Aggregate platform counts only — private patient report files and medicines remain isolated.
+                  </p>
+                </div>
+                <span className="mv-badge">Vercel Postgres Connected</span>
+              </div>
+
+              <div className="mv-doc-kpi-square-grid">
+                <button
+                  type="button"
+                  className="mv-kpi-card mv-doc-kpi-square"
+                  onClick={() => setActiveTab('users')}
+                >
+                  <span className="mv-kpi-value">{health.totalUsers}</span>
+                  <span className="mv-kpi-label">Users</span>
+                </button>
+                <button
+                  type="button"
+                  className="mv-kpi-card mv-doc-kpi-square"
+                  onClick={() => setActiveTab('verification')}
+                >
+                  <span className="mv-kpi-value">{health.totalDoctors}</span>
+                  <span className="mv-kpi-label">Doctors</span>
+                </button>
+                <button
+                  type="button"
+                  className="mv-kpi-card mv-doc-kpi-square"
+                  onClick={() => setActiveTab('verification')}
+                >
+                  <span className="mv-kpi-value">{health.pendingDoctors}</span>
+                  <span className="mv-kpi-label">Pending Review</span>
+                </button>
+                <button
+                  type="button"
+                  className="mv-kpi-card mv-doc-kpi-square"
+                  onClick={() => setActiveTab('verification')}
+                >
+                  <span className="mv-kpi-value">{health.verifiedDoctors}</span>
+                  <span className="mv-kpi-label">Verified Doctors</span>
+                </button>
+                <button
+                  type="button"
+                  className="mv-kpi-card mv-doc-kpi-square"
+                  onClick={() => setActiveTab('listings')}
+                >
+                  <span className="mv-kpi-value">{health.pendingCorrections}</span>
+                  <span className="mv-kpi-label">Pending Corrections</span>
+                </button>
+                <button
+                  type="button"
+                  className="mv-kpi-card mv-doc-kpi-square"
+                  onClick={() => setActiveTab('complaints')}
+                >
+                  <span className="mv-kpi-value">{health.openComplaints}</span>
+                  <span className="mv-kpi-label">Open Complaints</span>
+                </button>
+              </div>
+            </section>
+
+            <section className="mv-card-tint mv-stack" aria-label="Quick Moderation Actions">
+              <strong>Quick Moderation & Platform Operations</strong>
+              <div className="mv-button-group">
+                <AccessibleButton
+                  variant="primary"
+                  icon={<ShieldCheck size={16} />}
+                  label={`Review Pending Doctors (${health.pendingDoctors})`}
+                  onClick={() => setActiveTab('verification')}
+                />
+                <AccessibleButton
+                  icon={<Flag size={16} />}
+                  label={`Resolve Listing Fixes (${health.pendingCorrections})`}
+                  onClick={() => setActiveTab('listings')}
+                />
+                <AccessibleButton
+                  icon={<MessageSquareWarning size={16} />}
+                  label={`Open Complaints (${health.openComplaints})`}
+                  onClick={() => setActiveTab('complaints')}
+                />
+                <AccessibleButton
+                  icon={<Database size={16} />}
+                  label="Data Sources & Audit"
+                  onClick={() => setActiveTab('settings')}
+                />
+              </div>
+            </section>
+          </div>
         )}
 
         {/* 2. Users & Doctors Management */}

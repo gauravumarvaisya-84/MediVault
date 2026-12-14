@@ -119,6 +119,7 @@ export function HealthcareDiscoveryView({
 
   // Selected Medix doctor profile modal/card
   const [profileListing, setProfileListing] = useState<HealthcareListing | null>(null);
+  const [showProfileCertificates, setShowProfileCertificates] = useState(false);
   const [reviewRating, setReviewRating] = useState<1 | 2 | 3 | 4 | 5>(5);
   const [reviewComment, setReviewComment] = useState('');
   const [reviewError, setReviewError] = useState<string | null>(null);
@@ -751,6 +752,13 @@ export function HealthcareDiscoveryView({
             )}
 
           <div className="mv-button-group">
+            <AccessibleButton
+              icon={<CheckCircle2 size={18} />}
+              variant={showProfileCertificates ? 'active' : 'default'}
+              label="Clinic & Medical Certificates"
+              aria-expanded={showProfileCertificates}
+              onClick={() => setShowProfileCertificates((v) => !v)}
+            />
             {session && activeProfile && (
               <AccessibleButton
                 variant="primary"
@@ -759,10 +767,47 @@ export function HealthcareDiscoveryView({
                 onClick={() => {
                   setChatListing(profileListing);
                   setProfileListing(null);
+                  setShowProfileCertificates(false);
                 }}
               />
             )}
           </div>
+
+          {showProfileCertificates && (
+            <div className="mv-card-tint mv-stack" data-testid="doctor-profile-certificates">
+              <strong>Clinic & Medical Certificates</strong>
+              {profileListing.providerRecord.clinicName ? (
+                <div style={{ fontSize: '0.88rem' }}>
+                  <strong>{profileListing.providerRecord.clinicName}</strong>
+                  {profileListing.providerRecord.clinicAddress
+                    ? ` — ${profileListing.providerRecord.clinicAddress}`
+                    : ''}
+                </div>
+              ) : null}
+              {profileListing.providerRecord.registrationNumber ? (
+                <div style={{ fontSize: '0.86rem', color: 'var(--mv-text-secondary)' }}>
+                  Registration: {profileListing.providerRecord.registrationNumber}
+                  {profileListing.providerRecord.registrationCouncil
+                    ? ` (${profileListing.providerRecord.registrationCouncil})`
+                    : ''}
+                </div>
+              ) : null}
+              {profileListing.providerRecord.publicDocuments &&
+              profileListing.providerRecord.publicDocuments.length > 0 ? (
+                <ul style={{ margin: 0, paddingLeft: '1.25rem' }}>
+                  {profileListing.providerRecord.publicDocuments.map((doc) => (
+                    <li key={doc.id}>
+                      {doc.title} ({doc.fileName})
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <div className="mv-help-text" style={{ marginBottom: 0 }}>
+                  No public medical certificates published yet.
+                </div>
+              )}
+            </div>
+          )}
 
           <hr className="mv-divider" />
 
