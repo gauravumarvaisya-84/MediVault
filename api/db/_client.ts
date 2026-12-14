@@ -77,5 +77,36 @@ export async function ensureMedixSchema(
     )
   `;
 
+  await sql`
+    CREATE TABLE IF NOT EXISTS medix_reports (
+      id TEXT PRIMARY KEY,
+      owner_user_id TEXT NOT NULL,
+      profile_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      category TEXT NOT NULL,
+      folder TEXT NOT NULL DEFAULT 'general',
+      report_date TEXT NOT NULL,
+      provider_name TEXT,
+      file_name TEXT NOT NULL,
+      mime_type TEXT NOT NULL,
+      byte_size INTEGER NOT NULL,
+      data_url TEXT,
+      shared_doctor_id TEXT,
+      shared_doctor_name TEXT,
+      allowed_folders TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `;
+
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_medix_reports_owner
+    ON medix_reports (owner_user_id, profile_id, folder)
+  `;
+
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_medix_reports_doctor_share
+    ON medix_reports (shared_doctor_id, folder)
+  `;
+
   schemaInitialized = true;
 }

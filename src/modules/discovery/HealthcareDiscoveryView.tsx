@@ -916,18 +916,54 @@ export function HealthcareDiscoveryView({
       </section>
 
       <section className="mv-card mv-stack" aria-label={t('discovery.title')}>
-        <div className="mv-field">
+        <form
+          className="mv-row"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!center) {
+              setLoading(true);
+              try {
+                const defaultLat = userLocation?.lat ?? 23.0225;
+                const defaultLon = userLocation?.lon ?? 72.5714;
+                const localDocs = findMatchingRegisteredListings({
+                  centerLat: defaultLat,
+                  centerLon: defaultLon,
+                  areaLabel: '',
+                  radiusMeters: 50_000,
+                });
+                const remoteDocs = await fetchVercelDirectoryListings({
+                  query: searchFilter,
+                  centerLat: defaultLat,
+                  centerLon: defaultLon,
+                });
+                const mergedDocs = mergeAndDeduplicateDiscoveryListings(localDocs, remoteDocs);
+                setCenter({ lat: defaultLat, lon: defaultLon, label: searchFilter || 'All Registered Doctors' });
+                setListings(mergedDocs);
+                setSelectedListingId(mergedDocs[0]?.id ?? null);
+              } finally {
+                setLoading(false);
+              }
+            }
+          }}
+        >
           <input
             id="discovery-filter-search"
             name="discovery-filter-search"
             aria-label={t('discovery.filterTextPlaceholder')}
             className="mv-input"
+            style={{ flex: '1 1 220px' }}
             type="search"
             placeholder={t('discovery.filterTextPlaceholder')}
             value={searchFilter}
             onChange={(e) => setSearchFilter(e.target.value)}
           />
-        </div>
+          <AccessibleButton
+            type="submit"
+            variant="primary"
+            icon={<Search size={18} />}
+            label="Search Doctors"
+          />
+        </form>
 
         <div className="mv-discovery-drawers">
           <div className="mv-slide-group">

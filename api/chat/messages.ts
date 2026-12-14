@@ -46,25 +46,34 @@ export default async function handler(req: NodeApiRequest, res: NodeApiResponse)
 
   if (req.method === 'GET') {
     const url = new URL(req.url ?? '/', 'http://localhost');
+    const scope = url.searchParams.get('scope')?.trim() || 'patient';
     const profileId = url.searchParams.get('profileId')?.trim() || '';
     const providerId = url.searchParams.get('providerId')?.trim() || '';
 
-    const rows = providerId
-      ? await sql`
-          SELECT id, owner_user_id, profile_id, provider_id, provider_name, sender_role, sender_name, body, created_at
-          FROM medix_chat_messages
-          WHERE owner_user_id = ${session.userId}
-            AND profile_id = ${profileId}
-            AND provider_id = ${providerId}
-          ORDER BY created_at ASC
-        `
-      : await sql`
-          SELECT id, owner_user_id, profile_id, provider_id, provider_name, sender_role, sender_name, body, created_at
-          FROM medix_chat_messages
-          WHERE owner_user_id = ${session.userId}
-            AND profile_id = ${profileId}
-          ORDER BY created_at ASC
-        `;
+    const rows =
+      scope === 'provider' && session.role === 'doctor' && providerId
+        ? await sql`
+            SELECT id, owner_user_id, profile_id, provider_id, provider_name, sender_role, sender_name, body, created_at
+            FROM medix_chat_messages
+            WHERE provider_id = ${providerId}
+            ORDER BY created_at ASC
+          `
+        : providerId
+          ? await sql`
+              SELECT id, owner_user_id, profile_id, provider_id, provider_name, sender_role, sender_name, body, created_at
+              FROM medix_chat_messages
+              WHERE owner_user_id = ${session.userId}
+                AND profile_id = ${profileId}
+                AND provider_id = ${providerId}
+              ORDER BY created_at ASC
+            `
+          : await sql`
+              SELECT id, owner_user_id, profile_id, provider_id, provider_name, sender_role, sender_name, body, created_at
+              FROM medix_chat_messages
+              WHERE owner_user_id = ${session.userId}
+                AND profile_id = ${profileId}
+              ORDER BY created_at ASC
+            `;
 
     res.status(200).json({ messages: rows });
     return;
@@ -72,6 +81,10 @@ export default async function handler(req: NodeApiRequest, res: NodeApiResponse)
 
   if (req.method === 'POST') {
     const body = parseBody(req.body);
+    const targetOwnerId =
+      session.role === 'doctor' && typeof body.ownerUserId === 'string' && body.ownerUserId.trim()
+        ? body.ownerUserId.trim()
+        : session.userId;
     const profileId = typeof body.profileId === 'string' ? body.profileId.trim() : '';
     const providerId = typeof body.providerId === 'string' ? body.providerId.trim() : '';
     const providerName = typeof body.providerName === 'string' ? body.providerName.trim() : 'Provider';
@@ -91,7 +104,7 @@ export default async function handler(req: NodeApiRequest, res: NodeApiResponse)
         id, owner_user_id, profile_id, provider_id, provider_name, sender_role, sender_name, body
       )
       VALUES (
-        ${id}, ${session.userId}, ${profileId}, ${providerId}, ${providerName}, ${senderRole}, ${senderName}, ${cleaned}
+        ${id}, ${targetOwnerId}, ${profileId}, ${providerId}, ${providerName}, ${senderRole}, ${senderName}, ${cleaned}
       )
     `;
 

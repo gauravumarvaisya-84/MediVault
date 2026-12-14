@@ -29,11 +29,30 @@ export type ReportCategory =
   | 'checkups'
   | 'other';
 
+export type ReportFolder =
+  | 'general'
+  | 'dental'
+  | 'cardiology'
+  | 'lab'
+  | 'imaging'
+  | 'prescription';
+
+export const REPORT_FOLDER_OPTIONS: ReadonlyArray<{ id: ReportFolder; label: string }> = [
+  { id: 'general', label: 'General' },
+  { id: 'dental', label: 'Dental / Dentist' },
+  { id: 'cardiology', label: 'Cardiology' },
+  { id: 'lab', label: 'Lab & Blood' },
+  { id: 'imaging', label: 'Imaging / X-Ray' },
+  { id: 'prescription', label: 'Prescriptions' },
+];
+
 export type ReportSortBy = 'date_desc' | 'date_asc' | 'title_asc';
 
 export interface ReportShareGrant {
   id: string;
   recipientLabel: string;
+  sharedDoctorId?: string;
+  allowedFolders?: string;
   accessScope: 'view_only';
   grantedAt: string;
   expiresAt?: string; // YYYY-MM-DD
@@ -45,6 +64,7 @@ export const REPORT_UNDO_WINDOW_MS = 5_000;
 export interface MedicalReportRecord extends ProfileScopedEntity {
   title: string;
   category: ReportCategory;
+  folder?: ReportFolder;
   reportDate: string; // YYYY-MM-DD
   providerName?: string;
   tags: string[];
@@ -61,6 +81,7 @@ export interface MedicalReportRecord extends ProfileScopedEntity {
 export interface CreateReportInput {
   title: string;
   category: ReportCategory;
+  folder?: ReportFolder;
   reportDate: string;
   providerName?: string;
   tags?: string[];
@@ -72,6 +93,7 @@ export interface UpdateReportMetadataInput {
   id: string;
   title: string;
   category: ReportCategory;
+  folder?: ReportFolder;
   reportDate: string;
   providerName?: string;
   tags?: string[];
@@ -209,6 +231,7 @@ export async function createReportForProfile(
     profileId,
     title,
     category: input.category,
+    folder: input.folder ?? 'general',
     reportDate,
     providerName: input.providerName?.trim() || undefined,
     tags: input.tags ?? [],
@@ -222,7 +245,39 @@ export async function createReportForProfile(
     updatedAt: now,
   };
 
-  return reportStore.saveForProfile(ownerUserId, profileId, record);
+  const saved = reportStore.saveForProfile(ownerUserId, profileId, record);
+
+  if (typeof fetch === 'function') {
+    let dataUrl: string | null = null;
+    if (input.file.size <= 2_500_000 && typeof FileReader !== 'undefined') {
+      dataUrl = await new Promise<string | null>((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+        reader.onerror = () => resolve(null);
+        reader.readAsDataURL(input.file);
+      });
+    }
+    void fetch('/api/reports', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: reportId,
+        profileId,
+        title,
+        category: input.category,
+        folder: record.folder,
+        reportDate,
+        providerName: record.providerName,
+        fileName: record.fileName,
+        mimeType: record.mimeType,
+        byteSize: record.byteSize,
+        dataUrl,
+      }),
+    }).catch(() => {});
+  }
+
+  return saved;
 }
 
 export function updateReportMetadataForProfile(
@@ -250,6 +305,7 @@ export function updateReportMetadataForProfile(
     ...existing,
     title,
     category: input.category,
+    folder: input.folder ?? existing.folder ?? 'general',
     reportDate,
     providerName: input.providerName?.trim() || undefined,
     tags: input.tags ?? [],
@@ -336,7 +392,12 @@ export function grantReportShareConsent(
   ownerUserId: string,
   profileId: string,
   reportId: string,
-  input: { recipientLabel: string; expiresAt?: string }
+  input: {
+    recipientLabel: string;
+    expiresAt?: string;
+    sharedDoctorId?: string;
+    allowedFolders?: string;
+  }
 ): MedicalReportRecord {
   const existing = reportStore
     .listForProfile(ownerUserId, profileId)
@@ -355,19 +416,38 @@ export function grantReportShareConsent(
     throw new ReportValidationError('SHARE_EXPIRY_INVALID');
   }
 
+  const allowedFolders = input.allowedFolders?.trim() || existing.folder || 'general';
   const grant: ReportShareGrant = {
     id: generateId(),
     recipientLabel,
+    sharedDoctorId: input.sharedDoctorId?.trim() || undefined,
+    allowedFolders,
     accessScope: 'view_only',
     grantedAt: new Date().toISOString(),
     expiresAt,
   };
 
-  return reportStore.saveForProfile(ownerUserId, profileId, {
+  const saved = reportStore.saveForProfile(ownerUserId, profileId, {
     ...existing,
     shares: [...existing.shares, grant],
     updatedAt: new Date().toISOString(),
   });
+
+  if (typeof fetch === 'function') {
+    void fetch('/api/reports', {
+      method: 'PATCH',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: reportId,
+        sharedDoctorId: grant.sharedDoctorId || recipientLabel,
+        sharedDoctorName: recipientLabel,
+        allowedFolders,
+      }),
+    }).catch(() => {});
+  }
+
+  return saved;
 }
 
 export function revokeReportShareConsent(

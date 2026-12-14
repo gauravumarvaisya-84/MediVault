@@ -8,6 +8,7 @@ import {
   Home,
   Info,
   Menu,
+  MessageSquare,
   Moon,
   Pill,
   RotateCcw,
@@ -59,12 +60,17 @@ import {
   listSoftDeletedReports,
   restoreSoftDeletedReportForProfile,
 } from '../reports/reportService';
+import {
+  listChatThreadsForProfile,
+  subscribeToChatUpdates,
+} from '../chat/chatService';
+import { ProviderChatPanel } from '../chat/ProviderChatPanel';
 import { MedicalReportsView } from '../reports/MedicalReportsView';
 import { SettingsView } from '../settings/SettingsView';
 import { HomeDiscoveryLaunchParams, HomeScreen } from './HomeScreen';
 
 export type BottomNavTab = 'home' | 'discover' | 'my_health' | 'reports' | 'more';
-type ShellRoute = BottomNavTab | 'notifications' | 'settings' | 'family' | 'appointments';
+type ShellRoute = BottomNavTab | 'notifications' | 'settings' | 'family' | 'appointments' | 'chat';
 type MyHealthSubTab = 'cabinet' | 'appointments' | 'family';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -117,6 +123,12 @@ export function AppShell() {
   const [complaintSubject, setComplaintSubject] = useState('');
   const [complaintDetails, setComplaintDetails] = useState('');
   const [complaintSaved, setComplaintSaved] = useState(false);
+  const [chatTick, setChatTick] = useState(0);
+  const [activeMoreChatProviderId, setActiveMoreChatProviderId] = useState<string | null>(null);
+
+  useEffect(() => {
+    return subscribeToChatUpdates(() => setChatTick((n) => n + 1));
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -259,8 +271,8 @@ export function AppShell() {
   }
 
   const activeBottomTab: BottomNavTab | null =
-    route === 'settings' || route === 'family' || route === 'appointments'
-      ? route === 'settings'
+    route === 'settings' || route === 'chat' || route === 'family' || route === 'appointments'
+      ? route === 'settings' || route === 'chat'
         ? 'more'
         : 'my_health'
       : route === 'notifications'
@@ -504,9 +516,104 @@ export function AppShell() {
 
         {route === 'settings' && <SettingsView />}
 
+        {route === 'chat' && session && activeProfile && (
+          <div className="mv-stack" data-testid="more-chat-page">
+            <div className="mv-row">
+              <h2 className="mv-section-title" style={{ marginBottom: 0 }}>
+                <span className="mv-brand">
+                  <MessageSquare size={20} aria-hidden="true" />
+                  <span>{t('chat.historyTitle')}</span>
+                </span>
+              </h2>
+              <AccessibleButton
+                label={t('common.back')}
+                onClick={() => setRoute('more')}
+              />
+            </div>
+
+            {(() => {
+              void chatTick;
+              const threads = listChatThreadsForProfile(session.userId, activeProfile.id);
+              if (threads.length === 0) {
+                return (
+                  <section className="mv-card mv-stack">
+                    <div className="mv-empty-state">{t('chat.historyEmpty')}</div>
+                    <div>
+                      <AccessibleButton
+                        variant="primary"
+                        icon={<Search size={18} />}
+                        label={t('nav.discover')}
+                        onClick={() => setRoute('discover')}
+                      />
+                    </div>
+                  </section>
+                );
+              }
+              return (
+                <div className="mv-stack">
+                  {threads.map((thread) => {
+                    const isOpen = activeMoreChatProviderId === thread.providerId;
+                    return (
+                      <article key={thread.providerId} className="mv-card mv-stack">
+                        <div className="mv-row">
+                          <div>
+                            <strong>{thread.providerName}</strong>
+                            <div style={{ fontSize: '0.84rem', color: 'var(--mv-text-secondary)' }}>
+                              {thread.lastMessage.senderName}: {thread.lastMessage.body}
+                            </div>
+                          </div>
+                          <AccessibleButton
+                            variant={isOpen ? 'primary' : 'default'}
+                            icon={<MessageSquare size={16} />}
+                            label={isOpen ? t('common.cancel') : t('chat.openChatButton')}
+                            onClick={() =>
+                              setActiveMoreChatProviderId(isOpen ? null : thread.providerId)
+                            }
+                          />
+                        </div>
+                        {isOpen ? (
+                          <ProviderChatPanel
+                            ownerUserId={session.userId}
+                            profileId={activeProfile.id}
+                            providerId={thread.providerId}
+                            providerName={thread.providerName}
+                            viewerRole="patient"
+                            viewerDisplayName={activeProfile.fullName}
+                            onClose={() => setActiveMoreChatProviderId(null)}
+                            onCalendarUpdated={refreshAlerts}
+                          />
+                        ) : null}
+                      </article>
+                    );
+                  })}
+                </div>
+              );
+            })()}
+          </div>
+        )}
+
         {route === 'more' && (
           <div className="mv-stack">
             <h2 className="mv-section-title">{t('more.title')}</h2>
+
+            {/* Dedicated Chat Page Shortcut */}
+            <section className="mv-card mv-stack">
+              <div className="mv-brand">
+                <MessageSquare size={20} aria-hidden="true" />
+                <strong>{t('chat.historyTitle')}</strong>
+              </div>
+              <p className="mv-help-text" style={{ marginBottom: 0 }}>
+                {t('chat.historyHelp')}
+              </p>
+              <div>
+                <AccessibleButton
+                  variant="primary"
+                  icon={<MessageSquare size={18} />}
+                  label={t('chat.openChatButton')}
+                  onClick={() => setRoute('chat')}
+                />
+              </div>
+            </section>
 
             {/* PWA Installation Card (Section 3) */}
             <section className="mv-card-tint mv-stack" aria-labelledby="pwa-install-heading">

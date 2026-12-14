@@ -223,6 +223,7 @@ export function sendChatMessage(input: {
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        ownerUserId: input.ownerUserId,
         profileId: input.profileId,
         providerId: input.providerId,
         providerName: input.providerName,
@@ -294,6 +295,61 @@ export async function syncRemoteChatMessages(
     }
   } catch {
     // Graceful no-op when offline or unauthenticated
+  }
+}
+
+export async function syncRemoteProviderChatThreads(providerId: string): Promise<void> {
+  if (typeof fetch !== 'function' || !providerId) return;
+  try {
+    const res = await fetch(
+      `/api/chat/messages?scope=provider&providerId=${encodeURIComponent(providerId)}`,
+      { method: 'GET', credentials: 'same-origin' }
+    );
+    if (!res.ok) return;
+    const data = (await res.json()) as {
+      messages?: Array<{
+        id: string;
+        owner_user_id: string;
+        profile_id: string;
+        provider_id: string;
+        provider_name: string;
+        sender_role: ChatSenderRole;
+        sender_name: string;
+        body: string;
+        created_at: string;
+      }>;
+    };
+    const remote = data.messages ?? [];
+    if (remote.length === 0) return;
+
+    const existingIds = new Set(
+      readJson<ChatMessageRecord[]>(CHAT_STORAGE_KEY, []).map((m) => m.id)
+    );
+    let added = false;
+    for (const row of remote) {
+      if (existingIds.has(row.id)) continue;
+      const proposals = parseChatMessageForScheduleProposals(row.body);
+      chatStore.saveForProfile(row.owner_user_id, row.profile_id, {
+        id: row.id,
+        ownerUserId: row.owner_user_id,
+        profileId: row.profile_id,
+        providerId: row.provider_id,
+        providerName: row.provider_name,
+        senderRole: row.sender_role,
+        senderName: row.sender_name,
+        body: row.body,
+        detectedProposals: proposals,
+        proposalDecisions: proposals.map(() => 'pending'),
+        createdAt: row.created_at,
+        updatedAt: row.created_at,
+      });
+      added = true;
+    }
+    if (added) {
+      notifyChatUpdated();
+    }
+  } catch {
+    // Graceful no-op
   }
 }
 

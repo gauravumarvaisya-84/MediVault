@@ -1,9 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Calendar,
   CalendarCheck,
   CheckCircle2,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -29,7 +28,11 @@ import {
   updateAppointmentByProvider,
 } from '../appointments/appointmentService';
 import { useAuth } from '../auth/AuthContext';
-import { listChatThreadsForProvider, subscribeToChatUpdates } from '../chat/chatService';
+import {
+  listChatThreadsForProvider,
+  subscribeToChatUpdates,
+  syncRemoteProviderChatThreads,
+} from '../chat/chatService';
 import { ProviderChatPanel } from '../chat/ProviderChatPanel';
 import { getLocalIsoDate } from '../reminders/reminderService';
 import { SettingsView } from '../settings/SettingsView';
@@ -113,10 +116,45 @@ export function DoctorDashboard() {
   const [slotTimeInput, setSlotTimeInput] = useState('10:30');
   const [slotStatusInput, setSlotStatusInput] = useState<'available' | 'blocked'>('available');
   const [slotNoteInput, setSlotNoteInput] = useState('');
+  const slideTrackRef = useRef<HTMLDivElement | null>(null);
+  const [cloudSharedReports, setCloudSharedReports] = useState<
+    Array<{
+      id: string;
+      title: string;
+      folder: string;
+      report_date: string;
+      file_name: string;
+      data_url?: string | null;
+    }>
+  >([]);
 
   useEffect(() => {
-    return subscribeToChatUpdates(() => setRefreshTick((n) => n + 1));
-  }, []);
+    const unsub = subscribeToChatUpdates(() => setRefreshTick((n) => n + 1));
+    if (!doctor?.id) return unsub;
+
+    const pollRemote = () => {
+      void syncRemoteProviderChatThreads(doctor.id);
+      if (typeof fetch === 'function') {
+        void fetch(`/api/reports?scope=doctor&doctorId=${encodeURIComponent(doctor.id)}`, {
+          credentials: 'same-origin',
+        })
+          .then((res) => (res.ok ? res.json() : null))
+          .then((data: { reports?: typeof cloudSharedReports } | null) => {
+            if (data?.reports) {
+              setCloudSharedReports(data.reports);
+            }
+          })
+          .catch(() => {});
+      }
+    };
+
+    pollRemote();
+    const timer = window.setInterval(pollRemote, 2000);
+    return () => {
+      unsub();
+      window.clearInterval(timer);
+    };
+  }, [doctor?.id]);
 
   const appointments = useMemo(() => {
     if (!doctor) return [];
@@ -594,10 +632,34 @@ export function DoctorDashboard() {
           </p>
         </div>
 
-        {sharedReports.length === 0 ? (
+        {sharedReports.length === 0 && cloudSharedReports.length === 0 ? (
           <div className="mv-empty-state">{t('doctor.sharedReportsEmpty')}</div>
         ) : (
           <div className="mv-stack">
+            {cloudSharedReports.map((rep) => (
+              <article key={`cloud-${rep.id}`} className="mv-med-card">
+                <div className="mv-row">
+                  <strong>{rep.title}</strong>
+                  <span className="mv-badge">{rep.folder}</span>
+                </div>
+                <div className="mv-meta-row">
+                  <span>{rep.report_date}</span>
+                  <span>{rep.file_name}</span>
+                </div>
+                {rep.data_url ? (
+                  <div style={{ marginTop: '0.4rem' }}>
+                    <a
+                      href={rep.data_url}
+                      download={rep.file_name}
+                      className="mv-btn"
+                      style={{ textDecoration: 'none', minHeight: '36px' }}
+                    >
+                      View / Download
+                    </a>
+                  </div>
+                ) : null}
+              </article>
+            ))}
             {sharedReports.map((rep) => (
               <article key={rep.reportId} className="mv-med-card">
                 <strong>{rep.title}</strong>
@@ -1027,10 +1089,10 @@ export function DoctorDashboard() {
 
         {activeTab === 'overview' && (
           <div className="mv-stack">
-            <div className="mv-kpi-grid">
+            <div className="mv-doc-kpi-square-grid">
               <button
                 type="button"
-                className="mv-kpi-card"
+                className="mv-kpi-card mv-doc-kpi-square"
                 onClick={() => setActiveTab('appointments')}
               >
                 <span className="mv-kpi-value">{pendingAppointments.length}</span>
@@ -1038,7 +1100,7 @@ export function DoctorDashboard() {
               </button>
               <button
                 type="button"
-                className="mv-kpi-card"
+                className="mv-kpi-card mv-doc-kpi-square"
                 onClick={() => setActiveTab('appointments')}
               >
                 <span className="mv-kpi-value">{appointments.length}</span>
@@ -1051,15 +1113,17 @@ export function DoctorDashboard() {
               </button>
               <button
                 type="button"
-                className="mv-kpi-card"
+                className="mv-kpi-card mv-doc-kpi-square"
                 onClick={() => setActiveTab('shared')}
               >
-                <span className="mv-kpi-value">{sharedReports.length}</span>
+                <span className="mv-kpi-value">
+                  {sharedReports.length + cloudSharedReports.length}
+                </span>
                 <span className="mv-kpi-label">{t('doctor.kpiSharedData')}</span>
               </button>
               <button
                 type="button"
-                className="mv-kpi-card"
+                className="mv-kpi-card mv-doc-kpi-square"
                 onClick={() => setActiveTab('chat')}
               >
                 <span className="mv-kpi-value">{chatThreads.length}</span>
@@ -1070,63 +1134,43 @@ export function DoctorDashboard() {
             {renderAppointmentsSection()}
 
             <div className="mv-stack">
-              {(
-                [
-                  {
-                    id: 'calendar',
-                    label: t('doctor.tabCalendar'),
-                    icon: <Calendar size={17} />,
-                    content: renderCalendarSection,
-                  },
-                  {
-                    id: 'chat',
-                    label: `${t('doctor.tabChat')} (${chatThreads.length})`,
-                    icon: <MessageSquare size={17} />,
-                    content: renderChatSection,
-                  },
-                  {
-                    id: 'shared',
-                    label: `${t('doctor.tabShared')} (${sharedReports.length})`,
-                    icon: <FileText size={17} />,
-                    content: renderSharedSection,
-                  },
-                  {
-                    id: 'clinic',
-                    label: t('doctor.tabClinic'),
-                    icon: <ShieldCheck size={17} />,
-                    content: renderClinicSection,
-                  },
-                ] as const
-              ).map((drawer) => {
-                const isOpen = expandedOverviewDrawer === drawer.id;
-                return (
-                  <div key={drawer.id} className="mv-slide-group">
-                    <button
-                      type="button"
-                      className="mv-btn mv-slide-trigger"
-                      style={{ width: '100%' }}
-                      aria-expanded={isOpen}
-                      onClick={() =>
-                        setExpandedOverviewDrawer((prev) =>
-                          prev === drawer.id ? null : drawer.id
-                        )
-                      }
-                    >
-                      <span className="mv-brand">
-                        {drawer.icon}
-                        <span>{drawer.label}</span>
-                      </span>
-                      <ChevronDown
-                        size={16}
-                        className="mv-slide-chevron"
-                        data-open={isOpen ? 'true' : 'false'}
-                        aria-hidden="true"
-                      />
-                    </button>
-                    {isOpen ? <div>{drawer.content()}</div> : null}
-                  </div>
-                );
-              })}
+              <div className="mv-row">
+                <strong style={{ fontSize: '0.92rem' }}>Swipeable Workspace Pages (Slide ↔)</strong>
+                <div className="mv-button-group">
+                  {(
+                    [
+                      ['calendar', t('doctor.tabCalendar')],
+                      ['chat', `${t('doctor.tabChat')} (${chatThreads.length})`],
+                      ['shared', `${t('doctor.tabShared')} (${sharedReports.length + cloudSharedReports.length})`],
+                      ['clinic', t('doctor.tabClinic')],
+                    ] as const
+                  ).map(([slideId, label], idx) => (
+                    <AccessibleButton
+                      key={slideId}
+                      label={label}
+                      variant={expandedOverviewDrawer === slideId ? 'primary' : 'default'}
+                      onClick={() => {
+                        setExpandedOverviewDrawer(slideId);
+                        const track = slideTrackRef.current;
+                        if (track && typeof track.scrollTo === 'function') {
+                          track.scrollTo({ left: idx * track.clientWidth, behavior: 'smooth' });
+                        }
+                      }}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <div
+                ref={slideTrackRef}
+                className="mv-doc-slide-track"
+                aria-label="Doctor Workspace Slide Pages"
+              >
+                <div className="mv-doc-slide-page">{renderCalendarSection()}</div>
+                <div className="mv-doc-slide-page">{renderChatSection()}</div>
+                <div className="mv-doc-slide-page">{renderSharedSection()}</div>
+                <div className="mv-doc-slide-page">{renderClinicSection()}</div>
+              </div>
             </div>
           </div>
         )}

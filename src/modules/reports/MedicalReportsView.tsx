@@ -33,7 +33,9 @@ import {
   MedicalReportRecord,
   parseTagsInput,
   queryReports,
+  REPORT_FOLDER_OPTIONS,
   ReportCategory,
+  ReportFolder,
   ReportSortBy,
   ReportValidationError,
   restoreSoftDeletedReportForProfile,
@@ -94,6 +96,10 @@ export function MedicalReportsView({
   // Form fields
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState<ReportCategory>('blood_tests');
+  const [folder, setFolder] = useState<ReportFolder>('general');
+  const [folderFilter, setFolderFilter] = useState<'all' | ReportFolder>('all');
+  const [shareDoctorId, setShareDoctorId] = useState('');
+  const [shareAllowedFolder, setShareAllowedFolder] = useState<ReportFolder>('general');
   const [reportDate, setReportDate] = useState(todayIso);
   const [providerName, setProviderName] = useState('');
   const [tagsRaw, setTagsRaw] = useState('');
@@ -149,8 +155,8 @@ export function MedicalReportsView({
         search,
         category: categoryFilter,
         sortBy,
-      }),
-    [allReports, search, categoryFilter, sortBy]
+      }).filter((r) => folderFilter === 'all' || (r.folder ?? 'general') === folderFilter),
+    [allReports, search, categoryFilter, sortBy, folderFilter]
   );
 
   const timelineGroups = useMemo(() => {
@@ -227,6 +233,7 @@ export function MedicalReportsView({
     setEditingId(report.id);
     setTitle(report.title);
     setCategory(report.category);
+    setFolder(report.folder ?? 'general');
     setReportDate(report.reportDate);
     setProviderName(report.providerName ?? '');
     setTagsRaw(report.tags.join(', '));
@@ -252,6 +259,7 @@ export function MedicalReportsView({
           id: editingId,
           title,
           category,
+          folder,
           reportDate,
           providerName,
           tags,
@@ -264,6 +272,7 @@ export function MedicalReportsView({
         await createReportForProfile(session.userId, activeProfile.id, {
           title,
           category,
+          folder,
           reportDate,
           providerName,
           tags,
@@ -333,6 +342,8 @@ export function MedicalReportsView({
     try {
       grantReportShareConsent(session.userId, activeProfile.id, reportId, {
         recipientLabel: shareRecipient,
+        sharedDoctorId: shareDoctorId || undefined,
+        allowedFolders: shareAllowedFolder,
         expiresAt: shareExpiry || undefined,
       });
       setShareRecipient('');
@@ -369,7 +380,13 @@ export function MedicalReportsView({
               </div>
             ) : null}
           </div>
-          <span className="mv-badge">{t(CATEGORY_LABEL_KEYS[report.category])}</span>
+          <div className="mv-tag-row">
+            <span className="mv-badge">{t(CATEGORY_LABEL_KEYS[report.category])}</span>
+            <span className="mv-badge mv-badge-muted">
+              {REPORT_FOLDER_OPTIONS.find((f) => f.id === (report.folder ?? 'general'))?.label ??
+                'General'}
+            </span>
+          </div>
         </div>
 
         {report.tags.length > 0 && (
@@ -428,6 +445,7 @@ export function MedicalReportsView({
             variant={isSharingOpen ? 'active' : 'default'}
             onClick={() => {
               setShareError(null);
+              setShareAllowedFolder(report.folder ?? 'general');
               setSharingReportId(isSharingOpen ? null : report.id);
             }}
           />
@@ -468,6 +486,38 @@ export function MedicalReportsView({
               </div>
 
               <div className="mv-field">
+                <label className="mv-label" htmlFor={`share-folder-${report.id}`}>
+                  Allowed Folder Access
+                </label>
+                <select
+                  id={`share-folder-${report.id}`}
+                  className="mv-select"
+                  value={shareAllowedFolder}
+                  onChange={(e) => setShareAllowedFolder(e.target.value as ReportFolder)}
+                >
+                  {REPORT_FOLDER_OPTIONS.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="mv-field">
+                <label className="mv-label" htmlFor={`share-doctor-id-${report.id}`}>
+                  Doctor ID (optional)
+                </label>
+                <input
+                  id={`share-doctor-id-${report.id}`}
+                  className="mv-input"
+                  type="text"
+                  placeholder="e.g., doc-..."
+                  value={shareDoctorId}
+                  onChange={(e) => setShareDoctorId(e.target.value)}
+                />
+              </div>
+
+              <div className="mv-field">
                 <label className="mv-label" htmlFor={`share-expiry-${report.id}`}>
                   {t('reports.shareExpiryLabel')}
                 </label>
@@ -481,9 +531,14 @@ export function MedicalReportsView({
               </div>
             </div>
 
-            <div>
+            <div className="mv-button-group">
               <AccessibleButton
                 variant="primary"
+                icon={<Share2 size={18} />}
+                label="Allow Doctor Access"
+                onClick={() => handleGrantShare(report.id)}
+              />
+              <AccessibleButton
                 icon={<Share2 size={18} />}
                 label={t('reports.shareGrantButton')}
                 onClick={() => handleGrantShare(report.id)}
@@ -650,6 +705,24 @@ export function MedicalReportsView({
               </div>
 
               <div className="mv-field">
+                <label className="mv-label" htmlFor="report-folder">
+                  Specialty Folder
+                </label>
+                <select
+                  id="report-folder"
+                  className="mv-select"
+                  value={folder}
+                  onChange={(e) => setFolder(e.target.value as ReportFolder)}
+                >
+                  {REPORT_FOLDER_OPTIONS.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="mv-field">
                 <label className="mv-label" htmlFor="report-date">
                   {t('reports.fieldDate')}
                 </label>
@@ -767,6 +840,25 @@ export function MedicalReportsView({
               {(Object.keys(CATEGORY_LABEL_KEYS) as ReportCategory[]).map((key) => (
                 <option key={key} value={key}>
                   {t(CATEGORY_LABEL_KEYS[key])}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="mv-field">
+            <label className="mv-label" htmlFor="reports-filter-folder">
+              Folder
+            </label>
+            <select
+              id="reports-filter-folder"
+              className="mv-select"
+              value={folderFilter}
+              onChange={(e) => setFolderFilter(e.target.value as 'all' | ReportFolder)}
+            >
+              <option value="all">{t('cabinet.categoryAll')}</option>
+              {REPORT_FOLDER_OPTIONS.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.label}
                 </option>
               ))}
             </select>

@@ -1405,6 +1405,34 @@ select {
   }
 }
 
+/* Doctor Dashboard Square KPI Grid & Horizontal Swipeable Slide Pages */
+.mv-doc-kpi-square-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 0.75rem;
+}
+
+.mv-doc-kpi-square {
+  min-height: 112px;
+  justify-content: space-between;
+}
+
+.mv-doc-slide-track {
+  display: flex;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scroll-behavior: smooth;
+  gap: 1rem;
+  padding-bottom: 0.35rem;
+  -webkit-overflow-scrolling: touch;
+}
+
+.mv-doc-slide-page {
+  flex: 0 0 100%;
+  scroll-snap-align: start;
+  min-width: 0;
+}
+
 
 
 
