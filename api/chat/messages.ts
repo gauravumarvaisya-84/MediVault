@@ -55,9 +55,12 @@ export default async function handler(req: NodeApiRequest, res: NodeApiResponse)
         ? await sql`
             SELECT id, owner_user_id, profile_id, provider_id, provider_name, sender_role, sender_name, body, created_at
             FROM medix_chat_messages
-            WHERE (${providerId} <> '' AND (provider_id = ${providerId} OR provider_id = ${`mv:${providerId}`}))
-               OR provider_id IN (SELECT id FROM medix_doctors WHERE owner_user_id = ${session.userId})
-               OR provider_id IN (SELECT ('mv:' || id) FROM medix_doctors WHERE owner_user_id = ${session.userId})
+            WHERE (
+              (${providerId} <> '' AND (provider_id = ${providerId} OR provider_id = ${`mv:${providerId}`}))
+              OR provider_id IN (SELECT id FROM medix_doctors WHERE owner_user_id = ${session.userId})
+              OR provider_id IN (SELECT ('mv:' || id) FROM medix_doctors WHERE owner_user_id = ${session.userId})
+            )
+              AND (${profileId} = '' OR profile_id = ${profileId})
             ORDER BY created_at ASC
           `
         : providerId
@@ -100,7 +103,8 @@ export default async function handler(req: NodeApiRequest, res: NodeApiResponse)
       return;
     }
 
-    const id = crypto.randomUUID();
+    const clientId = typeof body.id === 'string' ? body.id.trim() : '';
+    const id = clientId && clientId.length <= 128 ? clientId : crypto.randomUUID();
     await sql`
       INSERT INTO medix_chat_messages (
         id, owner_user_id, profile_id, provider_id, provider_name, sender_role, sender_name, body
@@ -108,6 +112,7 @@ export default async function handler(req: NodeApiRequest, res: NodeApiResponse)
       VALUES (
         ${id}, ${targetOwnerId}, ${profileId}, ${providerId}, ${providerName}, ${senderRole}, ${senderName}, ${cleaned}
       )
+      ON CONFLICT (id) DO NOTHING
     `;
 
     res.status(201).json({ id, saved: true });

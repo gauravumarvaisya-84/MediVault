@@ -230,6 +230,7 @@ export function sendChatMessage(input: {
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        id: record.id,
         ownerUserId: input.ownerUserId,
         profileId: input.profileId,
         providerId: input.providerId,
@@ -238,9 +239,15 @@ export function sendChatMessage(input: {
         senderName: record.senderName,
         body: cleaned,
       }),
-    }).catch(() => {
-      // Graceful offline/local fallback when /api/chat/messages is unavailable
-    });
+    })
+      .then((res) => {
+        if (res.ok) {
+          notifyChatUpdated();
+        }
+      })
+      .catch(() => {
+        // Graceful offline/local fallback when /api/chat/messages is unavailable
+      });
   }
 
   return saved;
@@ -249,14 +256,25 @@ export function sendChatMessage(input: {
 export async function syncRemoteChatMessages(
   ownerUserId: string,
   profileId: string,
-  providerId: string
+  providerId: string,
+  viewerRole: ChatSenderRole = 'patient'
 ): Promise<void> {
   if (typeof fetch !== 'function') return;
   try {
-    const res = await fetch(
-      `/api/chat/messages?profileId=${encodeURIComponent(profileId)}&providerId=${encodeURIComponent(providerId)}`,
-      { method: 'GET', credentials: 'same-origin' }
-    );
+    const params = new URLSearchParams();
+    if (viewerRole === 'provider') {
+      params.set('scope', 'provider');
+    }
+    if (profileId) {
+      params.set('profileId', profileId);
+    }
+    if (providerId) {
+      params.set('providerId', providerId);
+    }
+    const res = await fetch(`/api/chat/messages?${params.toString()}`, {
+      method: 'GET',
+      credentials: 'same-origin',
+    });
     if (!res.ok) return;
     const data = (await res.json()) as {
       messages?: Array<{

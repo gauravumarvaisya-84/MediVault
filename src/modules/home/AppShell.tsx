@@ -63,6 +63,7 @@ import {
 import {
   listChatThreadsForProfile,
   subscribeToChatUpdates,
+  syncRemoteChatMessages,
 } from '../chat/chatService';
 import { ProviderChatPanel } from '../chat/ProviderChatPanel';
 import { MedicalReportsView } from '../reports/MedicalReportsView';
@@ -127,8 +128,18 @@ export function AppShell() {
   const [activeMoreChatProviderId, setActiveMoreChatProviderId] = useState<string | null>(null);
 
   useEffect(() => {
-    return subscribeToChatUpdates(() => setChatTick((n) => n + 1));
-  }, []);
+    const unsub = subscribeToChatUpdates(() => setChatTick((n) => n + 1));
+    if (!session || !activeProfile || route !== 'chat') return unsub;
+    const syncNow = () => {
+      void syncRemoteChatMessages(session.userId, activeProfile.id, '', 'patient');
+    };
+    syncNow();
+    const timer = window.setInterval(syncNow, 2000);
+    return () => {
+      unsub();
+      window.clearInterval(timer);
+    };
+  }, [session, activeProfile, route]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;

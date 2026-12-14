@@ -83,7 +83,7 @@ export function ProviderChatPanel({
   useEffect(() => {
     const unsub = subscribeToChatUpdates(() => setRefreshTick((n) => n + 1));
     const syncNow = () => {
-      void syncRemoteChatMessages(ownerUserId, profileId, providerId);
+      void syncRemoteChatMessages(ownerUserId, profileId, providerId, viewerRole);
     };
     syncNow();
     const interval = window.setInterval(syncNow, 1000);
@@ -93,7 +93,7 @@ export function ProviderChatPanel({
       window.clearInterval(interval);
       window.removeEventListener('focus', syncNow);
     };
-  }, [ownerUserId, profileId, providerId]);
+  }, [ownerUserId, profileId, providerId, viewerRole]);
 
   const messages = useMemo(() => {
     void refreshTick;

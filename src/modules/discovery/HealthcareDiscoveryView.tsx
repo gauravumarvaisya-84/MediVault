@@ -28,6 +28,7 @@ import { useAuth } from '../auth/AuthContext';
 import {
   listChatThreadsForProfile,
   subscribeToChatUpdates,
+  syncRemoteChatMessages,
 } from '../chat/chatService';
 import { ProviderChatPanel } from '../chat/ProviderChatPanel';
 import {
@@ -147,8 +148,18 @@ export function HealthcareDiscoveryView({
   }, [initialRadiusMeters]);
 
   useEffect(() => {
-    return subscribeToChatUpdates(() => setChatRefreshTick((n) => n + 1));
-  }, []);
+    const unsub = subscribeToChatUpdates(() => setChatRefreshTick((n) => n + 1));
+    if (!session || !activeProfile) return unsub;
+    const syncNow = () => {
+      void syncRemoteChatMessages(session.userId, activeProfile.id, '', 'patient');
+    };
+    syncNow();
+    const timer = window.setInterval(syncNow, 2000);
+    return () => {
+      unsub();
+      window.clearInterval(timer);
+    };
+  }, [session, activeProfile]);
 
   const chatHistoryThreads = useMemo(() => {
     if (!session || !activeProfile) return [];

@@ -150,11 +150,33 @@ export function DoctorDashboard() {
       }
     };
 
+    if (typeof fetch === 'function') {
+      void fetch('/api/doctors/directory', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: doctor.id,
+          fullName: doctor.fullName,
+          specialty: doctor.specialty,
+          clinicName: doctor.clinicName,
+          clinicAddress: doctor.clinicAddress,
+          city: doctor.city,
+          lat: doctor.lat,
+          lon: doctor.lon,
+          clinicContact: doctor.clinicContact || doctor.mobile,
+          email: doctor.email,
+        }),
+      }).catch(() => {});
+    }
+
     pollRemote();
-    const timer = window.setInterval(pollRemote, 2000);
+    const timer = window.setInterval(pollRemote, 1500);
+    window.addEventListener('focus', pollRemote);
     return () => {
       unsub();
       window.clearInterval(timer);
+      window.removeEventListener('focus', pollRemote);
     };
   }, [doctor?.id]);
 
