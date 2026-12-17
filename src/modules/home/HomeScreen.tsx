@@ -47,7 +47,7 @@ const HOME_CATEGORY_OPTIONS: Array<{
  * Zero clutter, zero family lists, zero oversized 4-card grid, zero auto-launched map.
  */
 export function HomeScreen({ onOpenCabinet, onOpenScanner, onLaunchDiscovery }: HomeScreenProps) {
-  const { t } = useI18n();
+  const { t, language, setLanguage } = useI18n();
   const { session, activeProfile } = useAuth();
   const [searchQuery, setSearchQuery] = useState('');
   const [category, setCategory] = useState<DiscoveryCategoryFilter>('all');
@@ -83,13 +83,41 @@ export function HomeScreen({ onOpenCabinet, onOpenScanner, onLaunchDiscovery }: 
   return (
     <div className="mv-stack">
       <div className="mv-home-greeting-bar">
-        <div className="mv-home-greeting-text">{greetingText}</div>
-        {activeProfile && !activeProfile.isPrimary ? (
-          <span className="mv-badge mv-frosted-pill">
-            <Users size={13} aria-hidden="true" />
-            <span>{t('home.viewingProfileBadge', { name: activeProfile.fullName })}</span>
-          </span>
-        ) : null}
+        <div className="mv-home-greeting-main">
+          <div className="mv-home-greeting-text">{greetingText}</div>
+          {activeProfile && !activeProfile.isPrimary ? (
+            <span className="mv-badge mv-frosted-pill">
+              <Users size={13} aria-hidden="true" />
+              <span>{t('home.viewingProfileBadge', { name: activeProfile.fullName })}</span>
+            </span>
+          ) : null}
+        </div>
+        <div className="mv-lang-pill" role="group" aria-label={t('language.sectionTitle')}>
+          <button
+            type="button"
+            className="mv-lang-pill-btn"
+            data-active={language === 'en' ? 'true' : 'false'}
+            onClick={() => setLanguage('en')}
+          >
+            EN
+          </button>
+          <button
+            type="button"
+            className="mv-lang-pill-btn"
+            data-active={language === 'hi' ? 'true' : 'false'}
+            onClick={() => setLanguage('hi')}
+          >
+            हिं
+          </button>
+          <button
+            type="button"
+            className="mv-lang-pill-btn"
+            data-active={language === 'gu' ? 'true' : 'false'}
+            onClick={() => setLanguage('gu')}
+          >
+            ગુજ
+          </button>
+        </div>
       </div>
 
       {/* 1. My Medicine Cabinet at the top */}

@@ -346,6 +346,24 @@ export function AppShell() {
               )}
             </button>
 
+            <button
+              type="button"
+              className={`mv-top-chat-btn ${route === 'chat' ? 'mv-top-chat-btn-active' : ''}`}
+              onClick={() => setRoute('chat')}
+              aria-label={t('chat.historyTitle')}
+              title={t('chat.historyTitle')}
+            >
+              <MessageSquare size={16} aria-hidden="true" />
+              {session && activeProfile ? (
+                <span className="mv-top-chat-count">
+                  {(() => {
+                    void chatTick;
+                    return listChatThreadsForProfile(session.userId, activeProfile.id).length;
+                  })()}
+                </span>
+              ) : null}
+            </button>
+
             <TopBarProfileMenu
               roleLabel={t('auth.roleUser')}
               onOpenProfileSettings={() => setRoute('settings')}
