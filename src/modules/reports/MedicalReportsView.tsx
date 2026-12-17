@@ -9,7 +9,6 @@ import {
   Edit3,
   Eye,
   EyeOff,
-  FileText,
   List,
   RotateCcw,
   Share2,
@@ -38,8 +37,10 @@ import {
   ReportFolder,
   ReportSortBy,
   ReportValidationError,
+  ReportVisibility,
   restoreSoftDeletedReportForProfile,
   revokeReportShareConsent,
+  setReportVisibilityForProfile,
   softDeleteReportForProfile,
   updateReportMetadataForProfile,
   validateReportFile,
@@ -97,6 +98,7 @@ export function MedicalReportsView({
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState<ReportCategory>('blood_tests');
   const [folder, setFolder] = useState<ReportFolder>('general');
+  const [visibility, setVisibility] = useState<ReportVisibility>('private');
   const [folderFilter, setFolderFilter] = useState<'all' | ReportFolder>('all');
   const [shareDoctorId, setShareDoctorId] = useState('');
   const [shareAllowedFolder, setShareAllowedFolder] = useState<ReportFolder>('general');
@@ -273,6 +275,7 @@ export function MedicalReportsView({
           title,
           category,
           folder,
+          visibility,
           reportDate,
           providerName,
           tags,
@@ -386,6 +389,21 @@ export function MedicalReportsView({
               {REPORT_FOLDER_OPTIONS.find((f) => f.id === (report.folder ?? 'general'))?.label ??
                 'General'}
             </span>
+            <button
+              type="button"
+              className={`mv-badge ${report.visibility === 'public' ? '' : 'mv-badge-muted'}`}
+              style={{ cursor: 'pointer', border: '1px solid var(--mv-border)' }}
+              onClick={() => {
+                if (!session || !activeProfile) return;
+                const next = report.visibility === 'public' ? 'private' : 'public';
+                setReportVisibilityForProfile(session.userId, activeProfile.id, report.id, next);
+                setRefreshTick((n) => n + 1);
+                onDataChanged?.();
+              }}
+              aria-label={`Toggle report visibility (${report.visibility === 'public' ? 'Public' : 'Private'})`}
+            >
+              {report.visibility === 'public' ? 'PUBLIC' : 'PRIVATE'}
+            </button>
           </div>
         </div>
 
@@ -597,15 +615,6 @@ export function MedicalReportsView({
         />
       </div>
 
-      <section className="mv-card-tint mv-stack" aria-live="polite">
-        <div className="mv-brand">
-          <FileText size={22} aria-hidden="true" />
-          <p className="mv-help-text" style={{ marginBottom: 0 }}>
-            {t('reports.profileBanner', { name: activeProfile.fullName })}
-          </p>
-        </div>
-      </section>
-
       <section className="mv-card mv-stack" aria-labelledby="reports-add-title">
         <div>
           <h3 id="reports-add-title" className="mv-section-title">
@@ -722,6 +731,20 @@ export function MedicalReportsView({
                 </select>
               </div>
 
+              <div className="mv-field">
+                <label className="mv-label" htmlFor="report-visibility">
+                  Visibility (Cloud)
+                </label>
+                <select
+                  id="report-visibility"
+                  className="mv-select"
+                  value={visibility}
+                  onChange={(e) => setVisibility(e.target.value as ReportVisibility)}
+                >
+                  <option value="private">PRIVATE (Allowed doctors only)</option>
+                  <option value="public">PUBLIC (Accessible on cloud)</option>
+                </select>
+              </div>
               <div className="mv-field">
                 <label className="mv-label" htmlFor="report-date">
                   {t('reports.fieldDate')}

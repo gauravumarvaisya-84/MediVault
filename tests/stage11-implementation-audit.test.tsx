@@ -326,6 +326,7 @@ describe('Phase 4 Comprehensive Implementation Audit (OCR, Undo, Notifications, 
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: /Doctor Dashboard/ })).toBeInTheDocument();
     });
+    fireEvent.click(screen.getByRole('button', { name: 'Open profile and settings' }));
     expect(screen.getByText('Submitted')).toBeInTheDocument();
   });
 

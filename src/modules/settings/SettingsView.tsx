@@ -28,6 +28,7 @@ export function SettingsView() {
 
   const initialDetails = session ? getUserProfileDetails(session.userId) : {};
   const [photoDataUrl, setPhotoDataUrl] = useState<string | undefined>(initialDetails.photoDataUrl);
+  const [email, setEmail] = useState(initialDetails.email ?? session?.email ?? '');
   const [mobile, setMobile] = useState(initialDetails.mobile ?? '');
   const [dob, setDob] = useState(initialDetails.dob ?? '');
   const [gender, setGender] = useState<UserProfileDetails['gender']>(initialDetails.gender ?? '');
@@ -73,6 +74,7 @@ export function SettingsView() {
     try {
       updateUserProfileDetails(session.userId, {
         photoDataUrl,
+        email: email.trim() || undefined,
         mobile,
         dob: dob || undefined,
         gender: gender || undefined,
@@ -205,6 +207,19 @@ export function SettingsView() {
             </div>
 
             <div className="mv-filter-grid">
+              <div className="mv-field">
+                <label className="mv-label" htmlFor="profile-email">
+                  {t('auth.emailLabel')}
+                </label>
+                <input
+                  id="profile-email"
+                  name="profile-email"
+                  className="mv-input"
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                />
+              </div>
               <div className="mv-field">
                 <label className="mv-label" htmlFor="profile-mobile">
                   {t('auth.mobileLabel')}

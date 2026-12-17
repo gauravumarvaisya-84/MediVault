@@ -24,6 +24,7 @@ export type AccountRole = 'user' | 'doctor' | 'admin';
 export const PUBLIC_SIGNUP_ROLES: readonly ('user' | 'doctor')[] = ['user', 'doctor'];
 
 export interface UserProfileDetails {
+  email?: string;
   mobile?: string;
   photoDataUrl?: string;
   dob?: string;

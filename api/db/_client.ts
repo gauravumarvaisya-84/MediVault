@@ -94,8 +94,14 @@ export async function ensureMedixSchema(
       shared_doctor_id TEXT,
       shared_doctor_name TEXT,
       allowed_folders TEXT,
+      visibility TEXT NOT NULL DEFAULT 'private',
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
+  `;
+
+  await sql`
+    ALTER TABLE medix_reports
+    ADD COLUMN IF NOT EXISTS visibility TEXT NOT NULL DEFAULT 'private'
   `;
 
   await sql`

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Camera, Globe, LogOut, Monitor, Moon, Settings, Sun, Trash2, User, X } from 'lucide-react';
+import { Camera, CheckCircle2, Globe, LogOut, Monitor, Moon, Settings, ShieldCheck, Sun, Trash2, User, X } from 'lucide-react';
 import { SUPPORTED_LANGUAGES, SupportedLanguage } from '../../core/i18n/i18n';
 import { useI18n } from '../../core/i18n/I18nProvider';
 import { useTheme } from '../../core/theme/ThemeProvider';
@@ -22,6 +22,11 @@ interface TopBarProfileMenuProps {
   roleLabel: string;
   photoDataUrl?: string;
   extraDetails?: ProfileDetailRow[];
+  statusBadge?: {
+    label: string;
+    verified?: boolean;
+    abdmUrl?: string;
+  };
   onOpenProfileSettings?: () => void;
   onPhotoUpdated?: () => void;
   onSignOutOverride?: () => void;
@@ -46,6 +51,7 @@ export function TopBarProfileMenu({
   roleLabel,
   photoDataUrl,
   extraDetails = [],
+  statusBadge,
   onOpenProfileSettings,
   onPhotoUpdated,
   onSignOutOverride,
@@ -254,6 +260,28 @@ export function TopBarProfileMenu({
                 <div className="mv-alert-error" role="alert">
                   {photoError}
                 </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {statusBadge ? (
+            <div className="mv-tag-row">
+              <span className={`mv-badge ${statusBadge.verified ? '' : 'mv-badge-warning'}`}>
+                <ShieldCheck size={14} aria-hidden="true" />
+                <span>{statusBadge.label}</span>
+              </span>
+              {statusBadge.abdmUrl ? (
+                <a
+                  href={statusBadge.abdmUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mv-abdm-tick"
+                  title={t('discovery.checkOnAbdm')}
+                  aria-label={t('discovery.checkOnAbdm')}
+                >
+                  <CheckCircle2 size={13} aria-hidden="true" />
+                  <span>ABDM</span>
+                </a>
               ) : null}
             </div>
           ) : null}

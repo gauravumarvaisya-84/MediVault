@@ -650,12 +650,9 @@ describe('Stage 12 Medix Architecture & Security Directives', () => {
       </ThemeProvider>
     );
 
-    expect(screen.getByTestId('discovery-chat-history')).toBeInTheDocument();
-    expect(
-      screen.getByText('No chats yet. Message any doctor or clinic above to start a conversation.')
-    ).toBeInTheDocument();
+    expect(screen.queryByTestId('discovery-chat-history')).not.toBeInTheDocument();
 
-    // Send a patient message and verify Chat History updates immediately
+    // Send a patient message and verify ProviderChatPanel updates & syncs immediately
     sendChatMessage({
       ownerUserId: userSess.userId,
       profileId,
@@ -666,12 +663,23 @@ describe('Stage 12 Medix Architecture & Security Directives', () => {
       body: 'Hello doctor, are evening slots open?',
     });
 
-    expect(await screen.findByText('Dr. Kavita Nair')).toBeInTheDocument();
-    expect(screen.getByText(/Hello doctor, are evening slots open\?/)).toBeInTheDocument();
+    render(
+      <ThemeProvider>
+        <I18nProvider>
+          <ProviderChatPanel
+            ownerUserId={userSess.userId}
+            profileId={profileId}
+            providerId="doc-sync-1"
+            providerName="Dr. Kavita Nair"
+            viewerRole="patient"
+            viewerDisplayName="Meera Joshi"
+          />
+        </I18nProvider>
+      </ThemeProvider>
+    );
 
-    // Open thread from bottom Chat History
-    fireEvent.click(screen.getByRole('button', { name: 'Message / Chat' }));
     expect(screen.getByTestId('provider-chat-doc-sync-1')).toBeInTheDocument();
+    expect(screen.getByText(/Hello doctor, are evening slots open\?/)).toBeInTheDocument();
 
     // Doctor sends reply -> open chat panel reloads immediately without manual refresh
     sendChatMessage({

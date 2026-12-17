@@ -156,14 +156,13 @@ describe('Stage 6 Medical Reports & Private File Storage', () => {
 
     // Open Medical Reports via Bottom Nav
     fireEvent.click(screen.getByRole('button', { name: 'Reports' }));
-    expect(
-      screen.getByText('Private reports for Asha Patel (never publicly shared)')
-    ).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Medical Reports' })).toBeInTheDocument();
 
     const file = new File(['%PDF-1.4'], 'cbc-report.pdf', { type: 'application/pdf' });
     fireEvent.change(screen.getByTestId('reports-upload-input'), {
       target: { files: [file] },
     });
+    expect(screen.getByLabelText('Visibility (Cloud)')).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText('Report title *'), {
       target: { value: 'Complete Blood Count' },

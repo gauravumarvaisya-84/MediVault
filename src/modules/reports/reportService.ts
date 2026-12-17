@@ -61,10 +61,13 @@ export interface ReportShareGrant {
 
 export const REPORT_UNDO_WINDOW_MS = 5_000;
 
+export type ReportVisibility = 'private' | 'public';
+
 export interface MedicalReportRecord extends ProfileScopedEntity {
   title: string;
   category: ReportCategory;
   folder?: ReportFolder;
+  visibility?: ReportVisibility;
   reportDate: string; // YYYY-MM-DD
   providerName?: string;
   tags: string[];
@@ -82,6 +85,7 @@ export interface CreateReportInput {
   title: string;
   category: ReportCategory;
   folder?: ReportFolder;
+  visibility?: ReportVisibility;
   reportDate: string;
   providerName?: string;
   tags?: string[];
@@ -232,6 +236,7 @@ export async function createReportForProfile(
     title,
     category: input.category,
     folder: input.folder ?? 'general',
+    visibility: input.visibility ?? 'private',
     reportDate,
     providerName: input.providerName?.trim() || undefined,
     tags: input.tags ?? [],
@@ -267,6 +272,7 @@ export async function createReportForProfile(
         title,
         category: input.category,
         folder: record.folder,
+        visibility: record.visibility ?? 'private',
         reportDate,
         providerName: record.providerName,
         fileName: record.fileName,
@@ -277,6 +283,35 @@ export async function createReportForProfile(
     }).catch(() => {});
   }
 
+  return saved;
+}
+
+export function setReportVisibilityForProfile(
+  ownerUserId: string,
+  profileId: string,
+  reportId: string,
+  visibility: ReportVisibility
+): MedicalReportRecord {
+  const existing = reportStore
+    .listForProfile(ownerUserId, profileId)
+    .find((r) => r.id === reportId);
+  if (!existing) {
+    throw new ReportValidationError('REPORT_NOT_FOUND');
+  }
+  const updated: MedicalReportRecord = {
+    ...existing,
+    visibility,
+    updatedAt: new Date().toISOString(),
+  };
+  const saved = reportStore.saveForProfile(ownerUserId, profileId, updated);
+  if (typeof fetch === 'function') {
+    void fetch('/api/reports', {
+      method: 'PATCH',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: reportId, visibility }),
+    }).catch(() => {});
+  }
   return saved;
 }
 

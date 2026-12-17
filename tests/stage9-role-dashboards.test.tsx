@@ -274,6 +274,7 @@ describe('Stage 9 Role-Based Sign-In, Dedicated DBs, Doctor Portal & Owner-Only 
       },
       { timeout: 5000 }
     );
+    fireEvent.click(screen.getByRole('button', { name: 'Open profile and settings' }));
     expect(screen.getByText('Credential-Verified')).toBeInTheDocument();
     expect(screen.getByText(/2026-12-22 • 11:00/)).toBeInTheDocument();
 

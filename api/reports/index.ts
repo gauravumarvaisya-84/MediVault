@@ -51,14 +51,17 @@ export default async function handler(req: NodeApiRequest, res: NodeApiResponse)
     if (scope === 'doctor' && session.role === 'doctor') {
       const doctorId = url.searchParams.get('doctorId')?.trim() || `doc-${session.userId}`;
       const rows = await sql`
-        SELECT id, owner_user_id, profile_id, title, category, folder, report_date, provider_name, file_name, mime_type, byte_size, data_url, shared_doctor_id, shared_doctor_name, allowed_folders, created_at
+        SELECT id, owner_user_id, profile_id, title, category, folder, report_date, provider_name, file_name, mime_type, byte_size, data_url, shared_doctor_id, shared_doctor_name, allowed_folders, visibility, created_at
         FROM medix_reports
-        WHERE shared_doctor_id = ${doctorId}
-          AND allowed_folders IS NOT NULL
-          AND (
-            allowed_folders = '*'
-            OR POSITION(folder IN allowed_folders) > 0
-          )
+        WHERE visibility = 'public'
+           OR (
+             shared_doctor_id = ${doctorId}
+             AND allowed_folders IS NOT NULL
+             AND (
+               allowed_folders = '*'
+               OR POSITION(folder IN allowed_folders) > 0
+             )
+           )
         ORDER BY created_at DESC
         LIMIT 100
       `;
@@ -69,7 +72,7 @@ export default async function handler(req: NodeApiRequest, res: NodeApiResponse)
     const profileId = url.searchParams.get('profileId')?.trim() || '';
     const rows = profileId
       ? await sql`
-          SELECT id, owner_user_id, profile_id, title, category, folder, report_date, provider_name, file_name, mime_type, byte_size, data_url, shared_doctor_id, shared_doctor_name, allowed_folders, created_at
+          SELECT id, owner_user_id, profile_id, title, category, folder, report_date, provider_name, file_name, mime_type, byte_size, data_url, shared_doctor_id, shared_doctor_name, allowed_folders, visibility, created_at
           FROM medix_reports
           WHERE owner_user_id = ${session.userId}
             AND profile_id = ${profileId}
@@ -77,7 +80,7 @@ export default async function handler(req: NodeApiRequest, res: NodeApiResponse)
           LIMIT 100
         `
       : await sql`
-          SELECT id, owner_user_id, profile_id, title, category, folder, report_date, provider_name, file_name, mime_type, byte_size, data_url, shared_doctor_id, shared_doctor_name, allowed_folders, created_at
+          SELECT id, owner_user_id, profile_id, title, category, folder, report_date, provider_name, file_name, mime_type, byte_size, data_url, shared_doctor_id, shared_doctor_name, allowed_folders, visibility, created_at
           FROM medix_reports
           WHERE owner_user_id = ${session.userId}
           ORDER BY created_at DESC
@@ -104,6 +107,7 @@ export default async function handler(req: NodeApiRequest, res: NodeApiResponse)
     const sharedDoctorId = typeof body.sharedDoctorId === 'string' ? body.sharedDoctorId.trim() || null : null;
     const sharedDoctorName = typeof body.sharedDoctorName === 'string' ? body.sharedDoctorName.trim() || null : null;
     const allowedFolders = typeof body.allowedFolders === 'string' ? body.allowedFolders.trim() || null : null;
+    const visibility = body.visibility === 'public' ? 'public' : 'private';
 
     if (!profileId || !title || !reportDate) {
       res.status(400).json({ error: 'INVALID_REPORT' });
@@ -112,10 +116,10 @@ export default async function handler(req: NodeApiRequest, res: NodeApiResponse)
 
     await sql`
       INSERT INTO medix_reports (
-        id, owner_user_id, profile_id, title, category, folder, report_date, provider_name, file_name, mime_type, byte_size, data_url, shared_doctor_id, shared_doctor_name, allowed_folders
+        id, owner_user_id, profile_id, title, category, folder, report_date, provider_name, file_name, mime_type, byte_size, data_url, shared_doctor_id, shared_doctor_name, allowed_folders, visibility
       )
       VALUES (
-        ${id}, ${session.userId}, ${profileId}, ${title}, ${category}, ${folder}, ${reportDate}, ${providerName}, ${fileName}, ${mimeType}, ${byteSize}, ${dataUrl}, ${sharedDoctorId}, ${sharedDoctorName}, ${allowedFolders}
+        ${id}, ${session.userId}, ${profileId}, ${title}, ${category}, ${folder}, ${reportDate}, ${providerName}, ${fileName}, ${mimeType}, ${byteSize}, ${dataUrl}, ${sharedDoctorId}, ${sharedDoctorName}, ${allowedFolders}, ${visibility}
       )
       ON CONFLICT (id) DO UPDATE SET
         title = EXCLUDED.title,
@@ -125,7 +129,8 @@ export default async function handler(req: NodeApiRequest, res: NodeApiResponse)
         provider_name = EXCLUDED.provider_name,
         shared_doctor_id = EXCLUDED.shared_doctor_id,
         shared_doctor_name = EXCLUDED.shared_doctor_name,
-        allowed_folders = EXCLUDED.allowed_folders
+        allowed_folders = EXCLUDED.allowed_folders,
+        visibility = EXCLUDED.visibility
     `;
 
     res.status(201).json({ id, saved: true });
@@ -138,19 +143,29 @@ export default async function handler(req: NodeApiRequest, res: NodeApiResponse)
     const sharedDoctorId = typeof body.sharedDoctorId === 'string' ? body.sharedDoctorId.trim() || null : null;
     const sharedDoctorName = typeof body.sharedDoctorName === 'string' ? body.sharedDoctorName.trim() || null : null;
     const allowedFolders = typeof body.allowedFolders === 'string' ? body.allowedFolders.trim() || null : null;
+    const hasVisibility = body.visibility === 'public' || body.visibility === 'private';
 
     if (!id) {
       res.status(400).json({ error: 'REPORT_ID_REQUIRED' });
       return;
     }
 
-    await sql`
-      UPDATE medix_reports
-      SET shared_doctor_id = ${sharedDoctorId},
-          shared_doctor_name = ${sharedDoctorName},
-          allowed_folders = ${allowedFolders}
-      WHERE id = ${id} AND owner_user_id = ${session.userId}
-    `;
+    if (hasVisibility) {
+      const visibility = body.visibility === 'public' ? 'public' : 'private';
+      await sql`
+        UPDATE medix_reports
+        SET visibility = ${visibility}
+        WHERE id = ${id} AND owner_user_id = ${session.userId}
+      `;
+    } else {
+      await sql`
+        UPDATE medix_reports
+        SET shared_doctor_id = ${sharedDoctorId},
+            shared_doctor_name = ${sharedDoctorName},
+            allowed_folders = ${allowedFolders}
+        WHERE id = ${id} AND owner_user_id = ${session.userId}
+      `;
+    }
 
     res.status(200).json({ id, updated: true });
     return;

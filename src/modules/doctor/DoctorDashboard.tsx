@@ -353,12 +353,6 @@ export function DoctorDashboard() {
     setRefreshTick((n) => n + 1);
   }
 
-  const statusBadgeClass = verified
-    ? 'mv-badge'
-    : status === 'rejected'
-      ? 'mv-badge mv-badge-danger'
-      : 'mv-badge mv-badge-warning';
-
   const tabs: { id: DoctorTab; label: string; icon: React.ReactNode }[] = [
     { id: 'overview', label: t('doctor.tabOverview'), icon: <Stethoscope size={16} /> },
     {
@@ -1106,6 +1100,11 @@ export function DoctorDashboard() {
             <TopBarProfileMenu
               roleLabel={t('doctor.portalBadge')}
               photoDataUrl={doctor.photoDataUrl}
+              statusBadge={{
+                label: getStatusLabel(),
+                verified,
+                abdmUrl: ABDM_HPR_SEARCH_URL,
+              }}
               extraDetails={[
                 ...(doctor.specialty ? [{ label: t('doctor.fieldSpecialty'), value: doctor.specialty }] : []),
                 ...(doctor.clinicName ? [{ label: t('doctor.fieldClinicName'), value: doctor.clinicName }] : []),
@@ -1113,7 +1112,6 @@ export function DoctorDashboard() {
                 ...(doctor.registrationNumber
                   ? [{ label: t('doctor.fieldRegNumber'), value: doctor.registrationNumber }]
                   : []),
-                { label: 'Verification', value: getStatusLabel() },
               ]}
               onOpenProfileSettings={() => {
                 setActiveTab('clinic');
@@ -1126,41 +1124,11 @@ export function DoctorDashboard() {
       </header>
 
       <main className="mv-main-content">
-        <section className="mv-card-tint mv-stack">
-          <div className="mv-row">
-            <span className="mv-brand">
-              <Stethoscope size={20} aria-hidden="true" />
-              <strong>{t('doctor.portalBadge')}</strong>
-            </span>
-            <div className="mv-tag-row">
-              <span className={`${statusBadgeClass} mv-frosted-pill`}>
-                <ShieldCheck size={15} aria-hidden="true" />
-                <span>{getStatusLabel()}</span>
-              </span>
-              <a
-                href={ABDM_HPR_SEARCH_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="mv-abdm-tick"
-                title={t('discovery.checkOnAbdm')}
-                aria-label={t('discovery.checkOnAbdm')}
-              >
-                <CheckCircle2 size={13} aria-hidden="true" />
-                <span>ABDM</span>
-              </a>
-            </div>
+        {doctor.reviewNote ? (
+          <div className="mv-alert-warning" role="status">
+            Review note: {doctor.reviewNote}
           </div>
-          {!verified && (
-            <div className="mv-alert-warning" role="status">
-              {t('doctor.verifyNotice')}
-            </div>
-          )}
-          {doctor.reviewNote ? (
-            <p className="mv-help-text" style={{ marginBottom: 0 }}>
-              Review note: {doctor.reviewNote}
-            </p>
-          ) : null}
-        </section>
+        ) : null}
 
         <div className="mv-button-group" role="tablist" aria-label={t('doctor.portalBadge')}>
           {tabs.map((tab) => (

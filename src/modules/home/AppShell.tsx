@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Bell,
   CalendarCheck,
-  Download,
   FileText,
   HeartPulse,
   Home,
@@ -14,9 +13,7 @@ import {
   RotateCcw,
   Search,
   Settings,
-  Smartphone,
   Sun,
-  UserCheck,
   Users,
 } from 'lucide-react';
 import { useI18n } from '../../core/i18n/I18nProvider';
@@ -74,11 +71,6 @@ export type BottomNavTab = 'home' | 'discover' | 'my_health' | 'reports' | 'more
 type ShellRoute = BottomNavTab | 'notifications' | 'settings' | 'family' | 'appointments' | 'chat';
 type MyHealthSubTab = 'cabinet' | 'appointments' | 'family';
 
-interface BeforeInstallPromptEvent extends Event {
-  prompt: () => Promise<void>;
-  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
-}
-
 /**
  * Primary MediVault Application Shell:
  * - Top bar with logo/name, tagline, compact theme toggle, and central Notification Bell
@@ -112,14 +104,6 @@ export function AppShell() {
   // Persistent 5-second soft-delete undo items
   const [undoTick, setUndoTick] = useState(0);
 
-  // PWA install prompt handling
-  const [installPromptEvent, setInstallPromptEvent] =
-    useState<BeforeInstallPromptEvent | null>(null);
-  const [isStandaloneInstalled, setIsStandaloneInstalled] = useState(() => {
-    if (typeof window === 'undefined') return false;
-    return window.matchMedia?.('(display-mode: standalone)').matches ?? false;
-  });
-
   // Feedback/complaint form state under More
   const [complaintSubject, setComplaintSubject] = useState('');
   const [complaintDetails, setComplaintDetails] = useState('');
@@ -140,24 +124,6 @@ export function AppShell() {
       window.clearInterval(timer);
     };
   }, [session, activeProfile, route]);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const handleBeforeInstall = (event: Event) => {
-      event.preventDefault();
-      setInstallPromptEvent(event as BeforeInstallPromptEvent);
-    };
-    const handleInstalled = () => {
-      setIsStandaloneInstalled(true);
-      setInstallPromptEvent(null);
-    };
-    window.addEventListener('beforeinstallprompt', handleBeforeInstall);
-    window.addEventListener('appinstalled', handleInstalled);
-    return () => {
-      window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
-      window.removeEventListener('appinstalled', handleInstalled);
-    };
-  }, []);
 
   const refreshAlerts = useCallback(() => {
     if (!session || !activeProfile) {
@@ -243,16 +209,6 @@ export function AppShell() {
     setDiscoveryRadiusMeters(params.radiusMeters);
     setDiscoveryViewMode(params.viewMode ?? 'list');
     setRoute('discover');
-  }
-
-  async function handleTriggerPwaInstall() {
-    if (!installPromptEvent) return;
-    await installPromptEvent.prompt();
-    const choice = await installPromptEvent.userChoice;
-    if (choice.outcome === 'accepted') {
-      setIsStandaloneInstalled(true);
-    }
-    setInstallPromptEvent(null);
   }
 
   function handleRestoreMedicine(id: string) {
@@ -642,36 +598,6 @@ export function AppShell() {
                   onClick={() => setRoute('chat')}
                 />
               </div>
-            </section>
-
-            {/* PWA Installation Card (Section 3) */}
-            <section className="mv-card-tint mv-stack" aria-labelledby="pwa-install-heading">
-              <div className="mv-brand">
-                <Smartphone size={20} aria-hidden="true" />
-                <strong id="pwa-install-heading">{t('pwa.installTitle')}</strong>
-              </div>
-              <p className="mv-help-text" style={{ marginBottom: 0 }}>
-                {t('pwa.installBody')}
-              </p>
-              {isStandaloneInstalled ? (
-                <span className="mv-badge">
-                  <UserCheck size={16} aria-hidden="true" />
-                  <span>{t('pwa.installedBadge')}</span>
-                </span>
-              ) : installPromptEvent ? (
-                <div>
-                  <AccessibleButton
-                    variant="primary"
-                    icon={<Download size={18} />}
-                    label={t('pwa.installButton')}
-                    onClick={() => void handleTriggerPwaInstall()}
-                  />
-                </div>
-              ) : (
-                <p className="mv-help-text" style={{ marginBottom: 0, fontSize: '0.86rem' }}>
-                  {t('pwa.browserGuide')}
-                </p>
-              )}
             </section>
 
             {/* Settings Shortcut */}
